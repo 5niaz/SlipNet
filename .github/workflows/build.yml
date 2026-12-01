@@ -122,6 +122,23 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           echo "CONFIG_ENCRYPTION_KEY=$CONFIG_ENCRYPTION_KEY" >> local.properties
 
+      - name: Fetch Xray core
+        run: |
+          XRAY_VER=v26.11.9
+          base=https://github.com/XTLS/Xray-core/releases/download/$XRAY_VER
+          fetch() { # zip abi
+            mkdir -p /tmp/x-$2 app/src/main/jniLibs/$2
+            curl -fsSL -o /tmp/x-$2.zip "$base/$1"
+            unzip -oq /tmp/x-$2.zip -d /tmp/x-$2
+            cp /tmp/x-$2/xray app/src/main/jniLibs/$2/libxray.so
+          }
+          fetch Xray-android-arm64-v8a.zip arm64-v8a
+          fetch Xray-linux-arm32-v7a.zip armeabi-v7a
+          fetch Xray-android-amd64.zip x86_64
+          mkdir -p app/src/main/assets/xray
+          cp /tmp/x-arm64-v8a/geoip.dat /tmp/x-arm64-v8a/geosite.dat app/src/main/assets/xray/
+          ls -la app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray
+
       - name: Build Full Release APK
         run: ./gradlew assembleFullRelease --no-daemon
 

@@ -1,0 +1,323 @@
+package app.slipnet.presentation.profiles
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import app.slipnet.tunnel.v2ray.V2rayNode
+
+/**
+ * v2rayNG-style editor for one V2Ray/Xray server: protocol, server, transport,
+ * security (TLS/REALITY) and extras, plus paste/copy of share links.
+ */
+@Composable
+fun V2rayNodeEditor(
+    node: V2rayNode,
+    error: String?,
+    testResult: String?,
+    onChange: (V2rayNode) -> Unit,
+    onImport: (String) -> String?,
+    shareLink: () -> String?,
+    onTest: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    fun upd(block: V2rayNode.() -> Unit) = onChange(node.copy().apply(block))
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = {
+                val text = clipboard.getText()?.text.orEmpty()
+                importMessage = if (text.isBlank()) "Clipboard is empty" else (onImport(text) ?: "Imported from clipboard")
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.ContentPaste, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Paste link")
+            }
+            OutlinedButton(onClick = {
+                val link = shareLink()
+                if (link != null) {
+                    clipboard.setText(AnnotatedString(link))
+                    importMessage = "Share link copied"
+                } else importMessage = "No share link for this protocol"
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Copy link")
+            }
+        }
+        importMessage?.let { Hint(it) }
+
+        Section("Server") {
+            Dropdown(
+                label = "Protocol",
+                value = node.protocol,
+                options = V2rayNode.PROTOCOLS,
+                display = { V2rayNode.protocolDisplayName(it) },
+                onSelect = { p ->
+                    upd {
+                        protocol = p
+                        if (p == V2rayNode.PROTOCOL_SHADOWSOCKS && method !in V2rayNode.SS_METHODS) method = "aes-256-gcm"
+                        if (p == V2rayNode.PROTOCOL_VMESS && method !in V2rayNode.VMESS_CIPHERS) method = "auto"
+                        if (p == V2rayNode.PROTOCOL_TROJAN && security == V2rayNode.SEC_NONE) security = V2rayNode.SEC_TLS
+                        if (p == V2rayNode.PROTOCOL_HYSTERIA2) security = V2rayNode.SEC_TLS
+                    }
+                }
+            )
+
+            if (node.isCustom) {
+                OutlinedTextField(
+                    value = node.customJson,
+                    onValueChange = { v -> upd { customJson = v } },
+                    label = { Text("Xray JSON config") },
+                    supportingText = { Text("Full client config. Inbounds are replaced by the app's local SOCKS port.") },
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp)
+                )
+                return@Section
+            }
+
+            Field("Address", node.address, "server.example.com or IP") { v -> upd { address = v.trim() } }
+            Field("Port", node.port.toString(), "443", number = true) { v -> upd { port = v.filter(Char::isDigit).take(5).toIntOrNull() ?: 0 } }
+
+            when (node.protocol) {
+                V2rayNode.PROTOCOL_VLESS -> {
+                    Field("UUID (id)", node.id, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") { v -> upd { id = v.trim() } }
+                    Dropdown("Flow", node.flow, V2rayNode.VLESS_FLOWS, { it.ifBlank { "none" } }) { v -> upd { flow = v } }
+                    Field("Encryption", node.encryption, "none") { v -> upd { encryption = v.trim() } }
+                }
+                V2rayNode.PROTOCOL_VMESS -> {
+                    Field("UUID (id)", node.id, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") { v -> upd { id = v.trim() } }
+                    Field("alterId", node.alterId.toString(), "0", number = true) { v -> upd { alterId = v.toIntOrNull() ?: 0 } }
+                    Dropdown("Security (cipher)", node.method, V2rayNode.VMESS_CIPHERS) { v -> upd { method = v } }
+                }
+                V2rayNode.PROTOCOL_TROJAN -> {
+                    Field("Password", node.id, "") { v -> upd { id = v } }
+                }
+                V2rayNode.PROTOCOL_SHADOWSOCKS -> {
+                    Field("Password", node.id, "") { v -> upd { id = v } }
+                    Dropdown("Method", node.method, V2rayNode.SS_METHODS) { v -> upd { method = v } }
+                }
+                V2rayNode.PROTOCOL_SOCKS, V2rayNode.PROTOCOL_HTTP -> {
+                    Field("Username (optional)", node.username, "") { v -> upd { username = v } }
+                    Field("Password (optional)", node.password, "") { v -> upd { password = v } }
+                }
+                V2rayNode.PROTOCOL_WIREGUARD -> {
+                    Field("Private key", node.id, "base64") { v -> upd { id = v.trim() } }
+                    Field("Peer public key", node.wgPeerPublicKey, "base64") { v -> upd { wgPeerPublicKey = v.trim() } }
+                    Field("Pre-shared key (optional)", node.wgPreSharedKey, "") { v -> upd { wgPreSharedKey = v.trim() } }
+                    Field("Local address", node.wgLocalAddress, "172.16.0.2/32, fd01::2/128") { v -> upd { wgLocalAddress = v } }
+                    Field("Reserved (optional)", node.wgReserved, "0,0,0") { v -> upd { wgReserved = v } }
+                    Field("MTU", node.wgMtu.toString(), "1420", number = true) { v -> upd { wgMtu = v.toIntOrNull() ?: 1420 } }
+                }
+                V2rayNode.PROTOCOL_HYSTERIA2 -> {
+                    Field("Password (auth)", node.id, "") { v -> upd { id = v } }
+                    Field("Obfs password (salamander, optional)", node.hyObfsPassword, "") { v -> upd { hyObfsPassword = v } }
+                }
+            }
+        }
+
+        if (!node.isCustom && node.protocol in V2rayNode.STREAM_PROTOCOLS) {
+            Section("Transport") {
+                Dropdown("Network", node.network, V2rayNode.NETWORKS) { v ->
+                    upd {
+                        network = v
+                        headerType = "none"
+                        mode = when (v) {
+                            V2rayNode.NET_GRPC -> "gun"
+                            V2rayNode.NET_XHTTP -> "auto"
+                            else -> ""
+                        }
+                    }
+                }
+                when (node.network) {
+                    V2rayNode.NET_TCP -> {
+                        Dropdown("Header type", node.headerType, V2rayNode.TCP_HEADERS) { v -> upd { headerType = v } }
+                        if (node.headerType == "http") {
+                            Field("Host (HTTP header)", node.host, "") { v -> upd { host = v.trim() } }
+                            Field("Path", node.path, "/") { v -> upd { path = v.trim() } }
+                        }
+                    }
+                    V2rayNode.NET_WS, V2rayNode.NET_HTTPUPGRADE -> {
+                        Field("Host", node.host, "cdn host (empty = address)") { v -> upd { host = v.trim() } }
+                        Field("Path", node.path, "/") { v -> upd { path = v.trim() } }
+                    }
+                    V2rayNode.NET_XHTTP -> {
+                        Field("Host", node.host, "") { v -> upd { host = v.trim() } }
+                        Field("Path", node.path, "/") { v -> upd { path = v.trim() } }
+                        Dropdown("Mode", node.mode.ifBlank { "auto" }, V2rayNode.XHTTP_MODES) { v -> upd { mode = v } }
+                        Field("Extra (JSON, optional)", node.extra, "{}") { v -> upd { extra = v } }
+                    }
+                    V2rayNode.NET_GRPC -> {
+                        Field("Service name", node.path, "") { v -> upd { path = v.trim() } }
+                        Field("Authority (optional)", node.host, "") { v -> upd { host = v.trim() } }
+                        Dropdown("Mode", node.mode.ifBlank { "gun" }, V2rayNode.GRPC_MODES) { v -> upd { mode = v } }
+                    }
+                    V2rayNode.NET_KCP -> {
+                        Dropdown("Header type", node.headerType, V2rayNode.KCP_HEADERS) { v -> upd { headerType = v } }
+                        Field("Seed (optional)", node.path, "") { v -> upd { path = v } }
+                    }
+                }
+            }
+        }
+
+        if (!node.isCustom && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+            Section("Security") {
+                if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
+                    Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
+                }
+                if (node.security != V2rayNode.SEC_NONE) {
+                    Field("SNI", node.sni, if (node.security == V2rayNode.SEC_REALITY) "www.microsoft.com" else "empty = host / address") { v -> upd { sni = v.trim() } }
+                    if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
+                        Dropdown("Fingerprint (uTLS)", node.fingerprint, V2rayNode.FINGERPRINTS, { it.ifBlank { "none" } }) { v -> upd { fingerprint = v } }
+                    }
+                }
+                if (node.security == V2rayNode.SEC_TLS) {
+                    Field("ALPN", node.alpn, "h2,http/1.1") { v -> upd { alpn = v.trim() } }
+                    SwitchRow("Allow insecure", "Skip certificate verification", node.allowInsecure) { v -> upd { allowInsecure = v } }
+                }
+                if (node.security == V2rayNode.SEC_REALITY) {
+                    Field("Public key (pbk)", node.publicKey, "") { v -> upd { publicKey = v.trim() } }
+                    Field("Short ID (sid)", node.shortId, "") { v -> upd { shortId = v.trim() } }
+                    Field("SpiderX (spx)", node.spiderX, "/") { v -> upd { spiderX = v.trim() } }
+                }
+            }
+        }
+
+        if (!node.isCustom && node.protocol in V2rayNode.STREAM_PROTOCOLS) {
+            Section("Advanced") {
+                SwitchRow("Fragment", "Split the TLS ClientHello to get past SNI filtering", node.fragmentEnabled) { v -> upd { fragmentEnabled = v } }
+                if (node.fragmentEnabled) {
+                    if (node.security == V2rayNode.SEC_NONE) Hint("Fragment only applies to TLS / REALITY connections.")
+                    Field("Packets", node.fragmentPackets, "tlshello or 1-3") { v -> upd { fragmentPackets = v.trim() } }
+                    Field("Length", node.fragmentLength, "100-200") { v -> upd { fragmentLength = v.trim() } }
+                    Field("Interval (ms)", node.fragmentInterval, "10-20") { v -> upd { fragmentInterval = v.trim() } }
+                }
+                SwitchRow("Mux", "Multiplex connections (not with flow/vision)", node.muxEnabled) { v -> upd { muxEnabled = v } }
+                if (node.muxEnabled) {
+                    Field("Mux concurrency", node.muxConcurrency.toString(), "8", number = true) { v -> upd { muxConcurrency = v.toIntOrNull() ?: 8 } }
+                }
+            }
+        }
+
+        OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Test config with Xray core")
+        }
+        testResult?.let { Hint(it) }
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun Field(label: String, value: String, placeholder: String, number: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
+        singleLine = true,
+        keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun Dropdown(
+    label: String,
+    value: String,
+    options: List<String>,
+    display: (String) -> String = { it },
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = display(value),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        // Transparent overlay so the whole field opens the menu
+        Box(Modifier.matchParentSize().clickable { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { opt ->
+                DropdownMenuItem(text = { Text(display(opt)) }, onClick = {
+                    expanded = false
+                    onSelect(opt)
+                })
+            }
+        }
+    }
+}

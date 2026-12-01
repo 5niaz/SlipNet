@@ -1,5 +1,7 @@
 package app.slipnet.service
 
+import app.slipnet.tunnel.XrayBridge
+import app.slipnet.tunnel.v2ray.toV2rayNode
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -1322,7 +1324,7 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.DOH -> DohBridge.stop()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.stopAll()
-            TunnelType.VLESS -> VlessBridge.stop()
+            TunnelType.VLESS -> XrayBridge.stop()
             else -> {}
         }
     }
@@ -3361,142 +3363,60 @@ class SlipNetVpnService : VpnService() {
         val proxyPort = preferencesDataStore.proxyListenPort.first()
         val proxyHost = preferencesDataStore.proxyListenAddress.first()
         vpnRepository.setCurrentTunnelType(app.slipnet.domain.model.TunnelType.VLESS)
+        val node = profile.toV2rayNode()
 
-        if (isProxyOnly) {
-            VlessBridge.debugLogging = preferencesDataStore.debugLogging.first()
-            val bridgeResult = withContext(Dispatchers.IO) {
-                VlessBridge.start(
-                    listenPort = proxyPort,
-                    listenHost = proxyHost,
-                    cdnIp = profile.cdnIp,
-                    cdnPort = profile.cdnPort,
-                    serverDomain = profile.domain,
-                    vlessUuid = profile.vlessUuid,
-                    security = profile.vlessSecurity,
-                    transport = profile.vlessTransport,
-                    wsPath = profile.vlessWsPath,
-                    fragmentEnabled = profile.sniFragmentEnabled,
-                    fragmentStrategy = profile.sniFragmentStrategy,
-                    fragmentDelayMs = profile.sniFragmentDelayMs,
-                    sniSpoofTtl = profile.sniSpoofTtl,
-                    fakeDecoyHost = profile.fakeDecoyHost,
-                    tcpMaxSeg = profile.tcpMaxSeg,
-                    vlessSni = profile.vlessSni,
-                    chPaddingEnabled = profile.chPaddingEnabled,
-                    wsHeaderObfuscation = profile.wsHeaderObfuscation,
-                    wsPaddingEnabled = profile.wsPaddingEnabled
-                )
-            }
-            if (bridgeResult.isFailure) {
-                connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start VLESS bridge")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-                connectionManager.onVpnError("VLESS bridge failed to start")
-                VlessBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            val probeResult = withContext(Dispatchers.IO) { VlessBridge.probe() }
-            if (probeResult.isFailure) {
-                val reason = probeResult.exceptionOrNull()?.message ?: "unknown"
-                connectionManager.onVpnError("VLESS setup check failed: $reason. Verify CDN IP, domain, and WS path.")
-                VlessBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: VLESS bridge ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 1: Establish VPN interface
-        vpnInterface = establishVpnInterface(dnsServer)
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
+        fun fail(msg: String) {
+            connectionManager.onVpnError(msg)
+            XrayBridge.stop()
+            vpnInterface?.close()
+            vpnInterface = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-            return
         }
 
-        delay(200)
+        // Step 1: Establish VPN interface first (addDisallowedApplication lets
+        // the Xray child process bypass the tunnel).
+        if (!isProxyOnly) {
+            vpnInterface = establishVpnInterface(dnsServer)
+            if (vpnInterface == null) {
+                fail("Failed to establish VPN interface")
+                return
+            }
+            delay(200)
+        }
 
-        // Step 2: Start VLESS bridge
-        VlessBridge.debugLogging = preferencesDataStore.debugLogging.first()
+        // Step 2: Start Xray core with a local SOCKS5 inbound
+        XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
         val bridgeResult = withContext(Dispatchers.IO) {
-            VlessBridge.start(
-                listenPort = proxyPort,
-                listenHost = proxyHost,
-                cdnIp = profile.cdnIp,
-                cdnPort = profile.cdnPort,
-                serverDomain = profile.domain,
-                vlessUuid = profile.vlessUuid,
-                transport = profile.vlessTransport,
-                wsPath = profile.vlessWsPath,
-                fragmentEnabled = profile.sniFragmentEnabled,
-                fragmentStrategy = profile.sniFragmentStrategy,
-                fragmentDelayMs = profile.sniFragmentDelayMs,
-                sniSpoofTtl = profile.sniSpoofTtl,
-                fakeDecoyHost = profile.fakeDecoyHost,
-                tcpMaxSeg = profile.tcpMaxSeg,
-                vlessSni = profile.vlessSni,
-                chPaddingEnabled = profile.chPaddingEnabled,
-                wsHeaderObfuscation = profile.wsHeaderObfuscation,
-                wsPaddingEnabled = profile.wsPaddingEnabled
-            )
+            XrayBridge.start(this@SlipNetVpnService, node, proxyPort, proxyHost)
         }
         if (bridgeResult.isFailure) {
-            connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start VLESS bridge")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            fail(bridgeResult.exceptionOrNull()?.message ?: "Failed to start Xray")
             return
         }
-
         if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            connectionManager.onVpnError("VLESS bridge failed to start")
-            VlessBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            fail("Xray SOCKS inbound did not open")
             return
         }
+        // Non-fatal end-to-end check: log only, some servers block probe hosts.
+        val probe = withContext(Dispatchers.IO) { XrayBridge.probe(proxyHost, proxyPort) }
+        if (probe.isFailure) Log.w(TAG, "Xray probe failed: ${probe.exceptionOrNull()?.message}")
 
-        val probeResult = withContext(Dispatchers.IO) { VlessBridge.probe() }
-        if (probeResult.isFailure) {
-            val reason = probeResult.exceptionOrNull()?.message ?: "unknown"
-            connectionManager.onVpnError("VLESS setup check failed: $reason. Verify CDN IP, domain, and WS path.")
-            VlessBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        if (isProxyOnly) {
+            vpnRepository.setProxyConnected(profile)
+            Log.i(TAG, "Proxy-only mode: Xray ready on $proxyHost:$proxyPort")
+            finishConnection()
             return
         }
 
         // Step 3: Start tun2socks
         val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
         if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            VlessBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            fail(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
             return
         }
 
-        Log.d(TAG, "VLESS tunnel started")
+        Log.d(TAG, "V2Ray (Xray) tunnel started: ${node.summary()}")
         finishConnection()
     }
 
@@ -3628,7 +3548,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.NAIVE -> NaiveBridge.isRunning()
             TunnelType.SNOWFLAKE -> SnowflakeBridge.isRunning()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.isRunning()
-            TunnelType.VLESS -> VlessBridge.isRunning()
+            TunnelType.VLESS -> XrayBridge.isRunning()
             TunnelType.SOAR, TunnelType.SOAR_SSH -> SoarBridge.isRunning()
         }
         Log.e(TAG, "Proxy failed to become ready on port $port, nativeRunning=$nativeRunning")
@@ -3875,7 +3795,7 @@ class SlipNetVpnService : VpnService() {
                             Socks5ProxyBridge.getInstance("chain-socks5-$it")?.isRunning() == true
                         }
                     }
-                    TunnelType.VLESS -> VlessBridge.isRunning()
+                    TunnelType.VLESS -> XrayBridge.isRunning()
                     TunnelType.SOAR, TunnelType.SOAR_SSH -> SoarBridge.isRunning()
                 }
 
@@ -5253,7 +5173,7 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.VLESS -> {
                 Log.d(TAG, "Stopping VLESS bridge")
-                VlessBridge.stop()
+                XrayBridge.stop()
             }
             TunnelType.SOAR -> {
                 Log.d(TAG, "Stopping Soar: bridge first, then Soar")
@@ -5317,7 +5237,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.NAIVE -> NaiveBridge.isClientHealthy() && NaiveSocksBridge.isClientHealthy()
             TunnelType.SNOWFLAKE -> SnowflakeBridge.isClientHealthy() && TorSocksBridge.isClientHealthy()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.isRunning() && Socks5ProxyBridge.isClientHealthy()
-            TunnelType.VLESS -> VlessBridge.isRunning() && VlessBridge.isClientHealthy()
+            TunnelType.VLESS -> XrayBridge.isRunning() && XrayBridge.isClientHealthy()
             TunnelType.SOAR -> SoarBridge.isClientHealthy() && Socks5ProxyBridge.isClientHealthy()
             TunnelType.SOAR_SSH -> SoarBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
         }

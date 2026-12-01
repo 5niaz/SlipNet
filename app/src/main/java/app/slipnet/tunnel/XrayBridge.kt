@@ -1,0 +1,240 @@
+package app.slipnet.tunnel
+
+import android.content.Context
+import app.slipnet.tunnel.v2ray.V2rayNode
+import app.slipnet.tunnel.v2ray.XrayConfigBuilder
+import app.slipnet.util.AppLog as Log
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Runs Xray-core (libxray.so, shipped in jniLibs) as a child process.
+ *
+ * Xray exposes a local SOCKS5 inbound (TCP + UDP) on listenHost:listenPort;
+ * tun2socks or proxy-only clients connect to it exactly like the old
+ * VlessBridge. Because the app is excluded from its own VPN
+ * (addDisallowedApplication), Xray's outbound sockets bypass the tunnel.
+ */
+object XrayBridge {
+    private const val TAG = "XrayBridge"
+    private const val BINARY_NAME = "libxray.so"
+
+    private var process: Process? = null
+    @Volatile var isReady = false
+        private set
+    @Volatile var lastError: String? = null
+        private set
+    private val recentLog = CopyOnWriteArrayList<String>()
+
+    var debugLogging = false
+
+    fun binaryPath(context: Context): String =
+        context.applicationInfo.nativeLibraryDir + "/$BINARY_NAME"
+
+    fun isAvailable(context: Context): Boolean = File(binaryPath(context)).exists()
+
+    fun start(
+        context: Context,
+        node: V2rayNode,
+        listenPort: Int,
+        listenHost: String = "127.0.0.1"
+    ): Result<Unit> {
+        stop()
+        isReady = false
+        lastError = null
+        recentLog.clear()
+
+        val bin = binaryPath(context)
+        if (!File(bin).exists()) {
+            return Result.failure(RuntimeException("Xray core not found in this build ($bin)"))
+        }
+        node.validate()?.let { return Result.failure(IllegalArgumentException(it)) }
+        if (!waitForPortAvailable(listenPort)) {
+            return Result.failure(RuntimeException("Port $listenPort is in use"))
+        }
+
+        return try {
+            val workDir = File(context.filesDir, "xray").apply { mkdirs() }
+            copyGeoAssets(context, workDir)
+
+            // Resolve the server hostname with the system resolver (Xray's Go
+            // resolver has no /etc/resolv.conf on Android). The hostname stays
+            // as SNI / Host header.
+            val resolved = if (!node.isCustom && !XrayConfigBuilder.isIpLiteral(node.address.trim())) {
+                resolve(node.address.trim())
+            } else null
+            if (resolved != null) Log.i(TAG, "Resolved ${node.address} -> $resolved")
+
+            val config = XrayConfigBuilder.build(
+                node, listenHost, listenPort, resolved,
+                logLevel = if (debugLogging) "info" else "warning",
+                forwardPort = findFreePort()
+            )
+            val cfgFile = File(workDir, "config.json")
+            cfgFile.writeText(config)
+
+            Log.i(TAG, "Starting Xray: ${node.summary()} -> socks://$listenHost:$listenPort")
+            val pb = ProcessBuilder(bin, "run", "-c", cfgFile.absolutePath)
+            pb.directory(workDir)
+            pb.environment()["XRAY_LOCATION_ASSET"] = workDir.absolutePath
+            pb.environment()["XRAY_LOCATION_CONFIG"] = workDir.absolutePath
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            process = proc
+
+            Thread({
+                try {
+                    val reader = BufferedReader(InputStreamReader(proc.inputStream))
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (debugLogging) Log.d(TAG, line) else if (line.contains("[Error]") || line.contains("Failed")) Log.w(TAG, line)
+                        recentLog.add(line)
+                        if (recentLog.size > 50) recentLog.removeAt(0)
+                        if (line.contains(" started")) isReady = true
+                        if (line.contains("Failed to start") || line.contains("failed to load config")) {
+                            lastError = line.substringAfter("Failed to start: ").take(300)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }, "xray-output").apply { isDaemon = true; start() }
+
+            // Wait until Xray reports "started" or exits.
+            val deadline = System.currentTimeMillis() + 8000
+            while (System.currentTimeMillis() < deadline) {
+                if (isReady) break
+                if (!proc.isAlive) break
+                Thread.sleep(50)
+            }
+            if (!proc.isAlive || !isReady) {
+                val err = lastError ?: recentLog.lastOrNull { it.isNotBlank() } ?: "Xray did not start"
+                stop()
+                return Result.failure(RuntimeException("Xray: $err"))
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start Xray", e)
+            stop()
+            Result.failure(e)
+        }
+    }
+
+    /** Validate a node with `xray run -test`. Returns null when OK, else the error text. */
+    fun testConfig(context: Context, node: V2rayNode): String? {
+        val bin = binaryPath(context)
+        if (!File(bin).exists()) return "Xray core not found in this build"
+        node.validate()?.let { return it }
+        return try {
+            val workDir = File(context.filesDir, "xray").apply { mkdirs() }
+            copyGeoAssets(context, workDir)
+            val f = File(workDir, "test.json")
+            f.writeText(XrayConfigBuilder.build(node, "127.0.0.1", 10999))
+            val pb = ProcessBuilder(bin, "run", "-test", "-c", f.absolutePath)
+            pb.environment()["XRAY_LOCATION_ASSET"] = workDir.absolutePath
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            if (out.contains("Configuration OK")) null
+            else out.lines().lastOrNull { it.isNotBlank() }?.substringAfter("Failed to start: ") ?: "Invalid config"
+        } catch (e: Exception) {
+            e.message ?: "Test failed"
+        }
+    }
+
+    fun stop() {
+        process?.let { p ->
+            try {
+                p.destroy()
+                Thread.sleep(300)
+                if (p.isAlive) p.destroyForcibly()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping Xray: ${e.message}")
+            }
+        }
+        process = null
+        isReady = false
+    }
+
+    fun isRunning(): Boolean = process?.isAlive == true
+
+    fun isClientHealthy(): Boolean = isRunning() && isReady
+
+    /** Quick end-to-end check: SOCKS5 CONNECT through Xray to a well-known host. */
+    fun probe(listenHost: String, listenPort: Int, timeoutMs: Int = 10000): Result<Unit> {
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(if (listenHost == "0.0.0.0") "127.0.0.1" else listenHost, listenPort), 3000)
+                s.soTimeout = timeoutMs
+                val out = s.getOutputStream()
+                val inp = s.getInputStream()
+                out.write(byteArrayOf(5, 1, 0)); out.flush()
+                val greet = ByteArray(2)
+                if (inp.read(greet) != 2 || greet[1].toInt() != 0) return Result.failure(RuntimeException("SOCKS handshake failed"))
+                val host = "www.gstatic.com".toByteArray()
+                out.write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host + byteArrayOf(0, 80)); out.flush()
+                val rep = ByteArray(10)
+                if (inp.read(rep) < 2 || rep[1].toInt() != 0) return Result.failure(RuntimeException("SOCKS connect failed"))
+                out.write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n".toByteArray()); out.flush()
+                val buf = ByteArray(64)
+                val n = inp.read(buf)
+                if (n > 0 && String(buf, 0, n).startsWith("HTTP/")) Result.success(Unit)
+                else Result.failure(RuntimeException("No response through the server"))
+            }
+        } catch (e: Exception) {
+            Result.failure(RuntimeException(e.message ?: "probe failed"))
+        }
+    }
+
+    private fun resolve(host: String): String? = try {
+        val all = InetAddress.getAllByName(host)
+        (all.firstOrNull { it is Inet4Address } ?: all.firstOrNull())?.hostAddress
+    } catch (e: Exception) {
+        Log.w(TAG, "Cannot resolve $host: ${e.message}")
+        null
+    }
+
+    private fun copyGeoAssets(context: Context, dir: File) {
+        for (name in listOf("geoip.dat", "geosite.dat")) {
+            try {
+                val target = File(dir, name)
+                if (target.exists() && target.length() > 0) continue
+                context.assets.open("xray/$name").use { input ->
+                    val tmp = File(dir, "$name.tmp")
+                    tmp.outputStream().use { input.copyTo(it) }
+                    tmp.renameTo(target)
+                }
+            } catch (_: Exception) {
+                // Geo files are optional; only custom configs with geoip:/geosite: rules need them.
+            }
+        }
+    }
+
+    private fun findFreePort(): Int = try {
+        ServerSocket(0).use { it.localPort }
+    } catch (_: Exception) {
+        10899
+    }
+
+    private fun waitForPortAvailable(port: Int, maxWaitMs: Long = 5000): Boolean {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            if (!isPortInUse(port)) return true
+            Thread.sleep(200)
+        }
+        return !isPortInUse(port)
+    }
+
+    private fun isPortInUse(port: Int): Boolean = try {
+        ServerSocket(port).use { false }
+    } catch (_: Exception) {
+        true
+    }
+}

@@ -1,5 +1,7 @@
 package app.slipnet.presentation.profiles
 
+import app.slipnet.tunnel.v2ray.toV2rayNode
+import app.slipnet.tunnel.v2ray.withV2rayNode
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.lifecycle.SavedStateHandle
@@ -202,6 +204,9 @@ data class EditProfileUiState(
     // Round-robin spread count (how many resolvers to send to in fast mode)
     val rrSpreadCount: Int = 3,
     // VLESS fields
+    val v2rayNode: app.slipnet.tunnel.v2ray.V2rayNode = app.slipnet.tunnel.v2ray.V2rayNode(),
+    val v2rayError: String? = null,
+    val v2rayTestResult: String? = null,
     val vlessUuid: String = "",
     val vlessUuidError: String? = null,
     val vlessSecurity: String = "tls",
@@ -432,6 +437,7 @@ class EditProfileViewModel @Inject constructor(
                     sshPayload = profile.sshPayload,
                     resolverMode = profile.resolverMode,
                     rrSpreadCount = profile.rrSpreadCount,
+                    v2rayNode = if (profile.tunnelType == TunnelType.VLESS) profile.toV2rayNode() else app.slipnet.tunnel.v2ray.V2rayNode(),
                     vlessUuid = profile.vlessUuid,
                     vlessSecurity = profile.vlessSecurity,
                     vlessTransport = profile.vlessTransport,
@@ -688,6 +694,44 @@ class EditProfileViewModel @Inject constructor(
     }
 
     // VLESS update functions
+    fun updateV2rayNode(node: app.slipnet.tunnel.v2ray.V2rayNode) {
+        _uiState.value = _uiState.value.copy(v2rayNode = node, v2rayError = null, v2rayTestResult = null)
+    }
+
+    /** Fill the V2Ray form from a share link or Xray JSON. Returns an error message or null. */
+    fun importV2rayLink(text: String): String? {
+        val t = text.trim()
+        val node = if (t.startsWith("{")) {
+            app.slipnet.tunnel.v2ray.V2rayNode(protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_CUSTOM, customJson = t)
+        } else {
+            val link = app.slipnet.tunnel.v2ray.V2rayLinks.extractLinks(t).firstOrNull() ?: t
+            app.slipnet.tunnel.v2ray.V2rayLinks.parse(link) ?: return "Not a supported V2Ray link"
+        }
+        val st = _uiState.value
+        _uiState.value = st.copy(
+            v2rayNode = node,
+            v2rayError = null,
+            v2rayTestResult = null,
+            name = if (st.name.isBlank() && node.remark.isNotBlank()) node.remark else st.name,
+            nameError = null
+        )
+        return null
+    }
+
+    fun v2rayShareLink(): String? = app.slipnet.tunnel.v2ray.V2rayLinks.toLink(_uiState.value.v2rayNode)
+
+    fun testV2rayConfig() {
+        val node = _uiState.value.v2rayNode
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.slipnet.tunnel.XrayBridge.testConfig(context, node)
+            }
+            _uiState.value = _uiState.value.copy(
+                v2rayTestResult = result?.let { "✗ $it" } ?: "✓ Configuration OK"
+            )
+        }
+    }
+
     fun updateVlessUuid(uuid: String) {
         _uiState.value = _uiState.value.copy(vlessUuid = uuid, vlessUuidError = null)
     }
@@ -1468,8 +1512,14 @@ class EditProfileViewModel @Inject constructor(
             }
         }
 
-        // VLESS validation
+        // V2Ray (Xray) validation
         if (state.isVless) {
+            state.v2rayNode.validate()?.let {
+                _uiState.value = _uiState.value.copy(v2rayError = it)
+                hasError = true
+            }
+        }
+        if (false) {
             if (state.vlessUuid.isBlank()) {
                 _uiState.value = _uiState.value.copy(vlessUuidError = "VLESS UUID is required")
                 hasError = true
@@ -1664,7 +1714,10 @@ class EditProfileViewModel @Inject constructor(
                     soarTcpMode = if (state.isSoarBased) state.soarTcpMode else SoarConfig.TCP_AUTO
                 )
 
-                val savedId = saveProfileUseCase(profile)
+                val finalProfile = if (state.isVless) {
+                    profile.withV2rayNode(state.v2rayNode.copy(remark = state.name.trim()))
+                } else profile
+                val savedId = saveProfileUseCase(finalProfile)
                 setActiveProfileUseCase(savedId)
 
                 if (forScanner) {

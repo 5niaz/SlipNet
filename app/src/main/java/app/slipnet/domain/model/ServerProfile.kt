@@ -174,7 +174,10 @@ data class ServerProfile(
     val soarDiscoveryCustom: String = "",
     // Soar: TCP/53 paths — "auto" (TCP for resolvers whose UDP never answers),
     // "on" (TCP alongside UDP), "only" (TCP alone), "off"
-    val soarTcpMode: String = "auto"
+    val soarTcpMode: String = "auto",
+    // V2Ray/Xray node (JSON of app.slipnet.tunnel.v2ray.V2rayNode) for the
+    // VLESS/V2Ray tunnel type. Empty = legacy VLESS fields above.
+    val v2rayConfig: String = ""
 ) {
     val isExpired: Boolean get() = expirationDate > 0 && System.currentTimeMillis() > expirationDate
 }
@@ -211,7 +214,7 @@ enum class TunnelType(val value: String, val displayName: String) {
     SOCKS5("socks5", "SOCKS5 Proxy"),
     VAYDNS("vaydns", "VayDNS"),
     VAYDNS_SSH("vaydns_ssh", "VayDNS + SSH"),
-    VLESS("vless", "VLESS"),
+    VLESS("vless", "V2Ray (Xray)"),
     SOAR("soar", "Soar"),
     SOAR_SSH("soar_ssh", "Soar + SSH");
 

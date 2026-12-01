@@ -117,7 +117,8 @@ class ProfileMapper @Inject constructor(
             soarCountry = entity.soarCountry,
             soarDiscoveryList = entity.soarDiscoveryList,
             soarDiscoveryCustom = entity.soarDiscoveryCustom,
-            soarTcpMode = entity.soarTcpMode
+            soarTcpMode = entity.soarTcpMode,
+            v2rayConfig = entity.v2rayConfig
         )
     }
 
@@ -212,7 +213,8 @@ class ProfileMapper @Inject constructor(
             soarCountry = profile.soarCountry,
             soarDiscoveryList = profile.soarDiscoveryList,
             soarDiscoveryCustom = profile.soarDiscoveryCustom,
-            soarTcpMode = profile.soarTcpMode
+            soarTcpMode = profile.soarTcpMode,
+            v2rayConfig = profile.v2rayConfig
         )
     }
 

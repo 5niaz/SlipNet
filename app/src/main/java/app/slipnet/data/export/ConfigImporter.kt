@@ -9,6 +9,7 @@ import app.slipnet.domain.model.ServerProfile
 import app.slipnet.domain.model.SoarConfig
 import app.slipnet.domain.model.SshAuthType
 import app.slipnet.domain.model.TunnelType
+import app.slipnet.tunnel.v2ray.toProfile
 import app.slipnet.util.BundleCrypto
 import app.slipnet.util.LockPasswordUtil
 import javax.inject.Inject
@@ -168,7 +169,24 @@ class ConfigImporter @Inject constructor() {
             trimmedInput
         }
 
-        val lines = expanded.lines().filter { it.isNotBlank() }
+        // Raw Xray JSON config → one "Custom JSON" V2Ray profile
+        if (expanded.startsWith("{")) {
+            val node = app.slipnet.tunnel.v2ray.V2rayNode(
+                protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_CUSTOM,
+                remark = "Xray JSON",
+                customJson = expanded
+            )
+            val err = node.validate()
+            return if (err == null) ImportResult.Success(listOf(node.toProfile()), emptyList())
+            else ImportResult.Error(err)
+        }
+
+        // v2rayNG-style subscription body (base64 of share links)
+        val subscriptionLinks = if (!expanded.contains("://")) {
+            app.slipnet.tunnel.v2ray.V2rayLinks.extractLinks(expanded)
+        } else emptyList()
+
+        val lines = subscriptionLinks.ifEmpty { expanded.lines().filter { it.isNotBlank() } }
 
         if (lines.isEmpty()) {
             return ImportResult.Error("No profiles found in input")
@@ -180,13 +198,14 @@ class ConfigImporter @Inject constructor() {
         for ((index, line) in lines.withIndex()) {
             val trimmedLine = line.trim()
 
-            // Handle standard vless:// URIs
-            if (trimmedLine.startsWith(VLESS_SCHEME, ignoreCase = true)) {
-                val result = parseVlessUri(trimmedLine, index + 1)
-                when (result) {
-                    is ProfileParseResult.Success -> profiles.add(result.profile)
-                    is ProfileParseResult.Warning -> warnings.add(result.message)
-                    is ProfileParseResult.Error -> warnings.add(result.message)
+            // V2Ray share links: vless://, vmess://, trojan://, ss://, socks://, hysteria2://, wireguard://
+            if (app.slipnet.tunnel.v2ray.V2rayLinks.isShareLink(trimmedLine)) {
+                val node = app.slipnet.tunnel.v2ray.V2rayLinks.parse(trimmedLine)
+                if (node == null) {
+                    warnings.add("Line ${index + 1}: Could not parse V2Ray link, skipping")
+                } else {
+                    node.validate()?.let { warnings.add("Line ${index + 1}: $it") }
+                    profiles.add(node.toProfile())
                 }
                 continue
             }
@@ -314,7 +333,7 @@ class ConfigImporter @Inject constructor() {
             "27" -> parseProfileV27(fields, lineNum)
             "28" -> parseProfileV28(fields, lineNum)
             "29" -> parseProfileV29(fields, lineNum)
-            "30" -> parseProfileV30(fields, lineNum)
+            "30", "31" -> parseProfileV30(fields, lineNum)
             else -> {
                 // Forward compatibility: try the highest known parser for newer versions.
                 // Extra trailing fields are safely ignored (parsers only check minimum count).
@@ -1041,7 +1060,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1158,7 +1177,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1303,7 +1322,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1448,7 +1467,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1596,7 +1615,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1750,7 +1769,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -1916,7 +1935,7 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.VLESS && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
@@ -2527,8 +2546,12 @@ class ConfigImporter @Inject constructor() {
                 return ProfileParseResult.Error("Line $lineNum: $it")
             }
         }
+        val v2rayConfig = if (fields.size > 84 && fields[84].isNotBlank()) {
+            app.slipnet.tunnel.v2ray.B64.decodeToStringOrNull(fields[84]) ?: ""
+        } else ""
         return ProfileParseResult.Success(
             baseResult.profile.copy(
+                v2rayConfig = v2rayConfig,
                 soarDiscoveryList = discoveryList,
                 soarDiscoveryCustom = discoveryCustom
             )

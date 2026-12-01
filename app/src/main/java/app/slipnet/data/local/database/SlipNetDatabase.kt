@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProfileEntity::class, ChainEntity::class],
-    version = 44,
+    version = 45,
     exportSchema = true
 )
 abstract class SlipNetDatabase : RoomDatabase() {
@@ -641,6 +641,12 @@ abstract class SlipNetDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN soar_discovery_list TEXT NOT NULL DEFAULT 'soar'")
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN soar_discovery_custom TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_44_45 = object : Migration(44, 45) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN v2ray_config TEXT NOT NULL DEFAULT ''")
             }
         }
 

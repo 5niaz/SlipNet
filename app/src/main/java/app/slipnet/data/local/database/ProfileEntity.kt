@@ -284,5 +284,9 @@ data class ProfileEntity(
 
     // Soar: TCP/53 paths — "auto", "on", "only" or "off"
     @ColumnInfo(name = "soar_tcp_mode", defaultValue = "auto")
-    val soarTcpMode: String = "auto"
+    val soarTcpMode: String = "auto",
+
+    // V2Ray/Xray node JSON (VLESS / V2Ray tunnel type)
+    @ColumnInfo(name = "v2ray_config", defaultValue = "")
+    val v2rayConfig: String = ""
 )

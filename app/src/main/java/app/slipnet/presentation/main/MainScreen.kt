@@ -268,7 +268,7 @@ fun MainScreen(
     ) { result ->
         val contents = result.contents
         if (contents != null) {
-            if (contents.startsWith("slipnet://") || contents.startsWith("slipnet-enc://") || contents.startsWith("vless://")) {
+            if (contents.startsWith("slipnet://") || contents.startsWith("slipnet-enc://") || app.slipnet.tunnel.v2ray.V2rayLinks.isShareLink(contents)) {
                 viewModel.parseImportConfig(contents)
             } else {
                 scope.launch {
@@ -934,7 +934,7 @@ fun MainScreen(
                         AddMenuGridItem(
                             modifier = tileMod,
                             icon = VlessIcon,
-                            title = "VLESS",
+                            title = "V2Ray",
                             onClick = {
                                 showAddMenu = false
                                 onNavigateToAddProfile("vless")
@@ -1670,7 +1670,7 @@ fun MainScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(120.dp),
-                        placeholder = { Text("slipnet://...") },
+                        placeholder = { Text("slipnet://, vless://, vmess://, trojan://, ss://, subscription URL, Xray JSON") },
                         singleLine = false,
                         maxLines = 5
                     )

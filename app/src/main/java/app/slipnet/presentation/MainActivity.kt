@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data?.toString()
-        if (uri != null && (uri.startsWith("slipnet://") || uri.startsWith("slipnet-enc://") || uri.startsWith("vless://"))) {
+        if (uri != null && (uri.startsWith("slipnet://") || uri.startsWith("slipnet-enc://") || app.slipnet.tunnel.v2ray.V2rayLinks.isShareLink(uri))) {
             _deepLinkUri.value = uri
         }
     }

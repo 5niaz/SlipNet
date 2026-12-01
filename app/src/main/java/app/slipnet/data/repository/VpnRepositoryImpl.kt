@@ -30,7 +30,7 @@ import app.slipnet.tunnel.SnowflakeBridge
 import app.slipnet.tunnel.Socks5ProxyBridge
 import app.slipnet.tunnel.SshTunnelBridge
 import app.slipnet.tunnel.TorSocksBridge
-import app.slipnet.tunnel.VlessBridge
+import app.slipnet.tunnel.XrayBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1111,8 +1111,8 @@ class VpnRepositoryImpl @Inject constructor(
                 Socks5ProxyBridge.stop()
             }
             TunnelType.VLESS -> {
-                Log.d(TAG, "Stopping VLESS proxy bridge")
-                VlessBridge.stop()
+                Log.d(TAG, "Stopping Xray core")
+                XrayBridge.stop()
             }
             TunnelType.SOAR -> {
                 Log.d(TAG, "Stopping Soar: bridge first, then Soar")
@@ -1342,10 +1342,6 @@ class VpnRepositoryImpl @Inject constructor(
             TunnelType.SOCKS5, TunnelType.SOAR -> {
                 sent = Socks5ProxyBridge.getTunnelTxBytes()
                 received = Socks5ProxyBridge.getTunnelRxBytes()
-            }
-            TunnelType.VLESS -> {
-                sent = VlessBridge.getTunnelTxBytes()
-                received = VlessBridge.getTunnelRxBytes()
             }
             TunnelType.NAIVE -> {
                 sent = NaiveSocksBridge.getTunnelTxBytes()

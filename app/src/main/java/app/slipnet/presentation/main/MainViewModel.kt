@@ -611,6 +611,29 @@ class MainViewModel @Inject constructor(
     }
 
     fun parseImportConfig(json: String, bundlePassword: String? = null) {
+        // v2rayNG-style subscription URL: download it, then import its links
+        val trimmed = json.trim()
+        if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && !trimmed.contains('\n')) {
+            viewModelScope.launch {
+                val body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        val conn = java.net.URL(trimmed).openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 15000
+                        conn.readTimeout = 20000
+                        conn.setRequestProperty("User-Agent", "v2rayNG/1.10")
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                if (body.isNullOrBlank()) {
+                    _uiState.value = _uiState.value.copy(error = "Could not download subscription")
+                } else {
+                    parseImportConfig(body, bundlePassword)
+                }
+            }
+            return
+        }
         val result = configImporter.parseAndImport(
             json, connectionManager.getDeviceId(), bundlePassword
         )
