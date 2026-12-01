@@ -210,7 +210,9 @@ fun V2rayNodeEditor(
                 }
                 if (node.security == V2rayNode.SEC_TLS) {
                     Field("ALPN", node.alpn, "h2,http/1.1") { v -> upd { alpn = v.trim() } }
-                    SwitchRow("Allow insecure", "Skip certificate verification", node.allowInsecure) { v -> upd { allowInsecure = v } }
+                    SwitchRow("Allow insecure", "Self-signed / mismatched cert: the app pins the server's current certificate on connect", node.allowInsecure) { v -> upd { allowInsecure = v } }
+                    Field("Pinned cert SHA256 (pcs, optional)", node.pinnedCertSha256, "hex, comma-separated") { v -> upd { pinnedCertSha256 = v.trim() } }
+                    Field("Verify cert by name (vcn, optional)", node.verifyCertByName, "real.domain.com") { v -> upd { verifyCertByName = v.trim() } }
                 }
                 if (node.security == V2rayNode.SEC_REALITY) {
                     Field("Public key (pbk)", node.publicKey, "") { v -> upd { publicKey = v.trim() } }

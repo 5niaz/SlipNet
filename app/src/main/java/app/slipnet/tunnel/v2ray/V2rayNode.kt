@@ -48,7 +48,13 @@ data class V2rayNode(
     var sni: String = "",
     var alpn: String = "",
     var fingerprint: String = "chrome",
+    /** "Allow insecure": Xray 26 removed allowInsecure, so the app pins the
+     *  server's current leaf certificate (pinnedPeerCertSha256) at connect. */
     var allowInsecure: Boolean = false,
+    /** pcs: comma-separated SHA-256 of the peer cert (leaf or CA), hex. */
+    var pinnedCertSha256: String = "",
+    /** vcn: accept the cert if it is valid for one of these names. */
+    var verifyCertByName: String = "",
     var publicKey: String = "",
     var shortId: String = "",
     var spiderX: String = "",
@@ -210,7 +216,7 @@ object XrayConfigBuilder {
         val useForward = needsLocalForward(node)
         val inboundsExtra = JsonArray()
         val root: JsonObject = if (node.isCustom) {
-            JsonParser.parseString(node.customJson).asJsonObject
+            JsonParser.parseString(node.customJson).asJsonObject.also { stripRemovedTlsOptions(it) }
         } else {
             JsonObject().also { cfg ->
                 val outbounds = JsonArray()
@@ -270,6 +276,15 @@ object XrayConfigBuilder {
             addAll(inboundsExtra)
         })
         return gson.toJson(root)
+    }
+
+    /** Xray 26 rejects "allowInsecure"; drop it from pasted configs. */
+    private fun stripRemovedTlsOptions(root: JsonObject) {
+        val outs = root.getAsJsonArray("outbounds") ?: return
+        for (o in outs) {
+            val ss = (o as? JsonObject)?.getAsJsonObject("streamSettings") ?: continue
+            ss.getAsJsonObject("tlsSettings")?.remove("allowInsecure")
+        }
     }
 
     private fun splitCsv(s: String): JsonArray = JsonArray().apply {
@@ -502,7 +517,8 @@ object XrayConfigBuilder {
     private fun tlsSettings(node: V2rayNode, fallbackSni: String, defaultAlpn: String = "") = JsonObject().apply {
         val sni = node.sni.trim().ifBlank { fallbackSni }
         if (sni.isNotBlank()) addProperty("serverName", sni)
-        addProperty("allowInsecure", node.allowInsecure)
+        if (node.pinnedCertSha256.isNotBlank()) addProperty("pinnedPeerCertSha256", node.pinnedCertSha256.trim())
+        if (node.verifyCertByName.isNotBlank()) addProperty("verifyPeerCertByName", node.verifyCertByName.trim())
         val alpn = node.alpn.ifBlank { defaultAlpn }
         if (alpn.isNotBlank()) add("alpn", splitCsv(alpn))
         if (node.fingerprint.isNotBlank()) addProperty("fingerprint", node.fingerprint)

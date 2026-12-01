@@ -139,6 +139,8 @@ object V2rayLinks {
         n.alpn = q["alpn"] ?: ""
         n.fingerprint = q["fp"] ?: n.fingerprint
         n.allowInsecure = q["allowInsecure"] == "1" || q["allowInsecure"] == "true" || q["insecure"] == "1"
+        n.pinnedCertSha256 = q["pcs"] ?: ""
+        n.verifyCertByName = q["vcn"] ?: ""
         n.publicKey = q["pbk"] ?: ""
         n.shortId = q["sid"] ?: ""
         n.spiderX = q["spx"] ?: ""
@@ -240,7 +242,9 @@ object V2rayLinks {
             alpn = p.q["alpn"] ?: "",
             fingerprint = "",
             allowInsecure = p.q["insecure"] == "1" || p.q["allowInsecure"] == "1",
-            hyObfsPassword = if (p.q["obfs"] == "salamander") p.q["obfs-password"] ?: "" else ""
+            hyObfsPassword = if (p.q["obfs"] == "salamander") p.q["obfs-password"] ?: "" else "",
+            pinnedCertSha256 = (p.q["pcs"] ?: p.q["pinSHA256"] ?: "").replace(":", ""),
+            verifyCertByName = p.q["vcn"] ?: ""
         )
     }
 
@@ -271,6 +275,8 @@ object V2rayLinks {
             if (n.alpn.isNotBlank()) q["alpn"] = n.alpn
             if (n.fingerprint.isNotBlank()) q["fp"] = n.fingerprint
             if (n.allowInsecure) q["allowInsecure"] = "1"
+            if (n.pinnedCertSha256.isNotBlank()) q["pcs"] = n.pinnedCertSha256
+            if (n.verifyCertByName.isNotBlank()) q["vcn"] = n.verifyCertByName
             if (n.security == V2rayNode.SEC_REALITY) {
                 q["pbk"] = n.publicKey
                 if (n.shortId.isNotBlank()) q["sid"] = n.shortId
@@ -315,6 +321,7 @@ object V2rayLinks {
                 val q = mutableListOf<String>()
                 if (n.sni.isNotBlank()) q += "sni=${enc(n.sni)}"
                 if (n.allowInsecure) q += "insecure=1"
+                if (n.pinnedCertSha256.isNotBlank()) q += "pinSHA256=${enc(n.pinnedCertSha256)}"
                 if (n.hyObfsPassword.isNotBlank()) { q += "obfs=salamander"; q += "obfs-password=${enc(n.hyObfsPassword)}" }
                 "hysteria2://${enc(n.id)}@$hostPart" + (if (q.isEmpty()) "" else "?" + q.joinToString("&")) + tag
             }

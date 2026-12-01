@@ -1,6 +1,7 @@
 package app.slipnet.tunnel
 
 import android.content.Context
+import app.slipnet.tunnel.v2ray.CertPinner
 import app.slipnet.tunnel.v2ray.V2rayNode
 import app.slipnet.tunnel.v2ray.XrayConfigBuilder
 import app.slipnet.util.AppLog as Log
@@ -72,8 +73,21 @@ object XrayBridge {
             } else null
             if (resolved != null) Log.i(TAG, "Resolved ${node.address} -> $resolved")
 
+            // "Allow insecure" → pin the server's current certificate.
+            var runNode = node
+            if (needsAutoPin(node)) {
+                val sni = CertPinner.effectiveSni(node)
+                val pin = try {
+                    CertPinner.fetchLeafSha256(resolved ?: node.address.trim(), node.port, sni)
+                } catch (e: Exception) {
+                    return Result.failure(RuntimeException("TLS check to ${node.address}:${node.port} failed: ${e.message}"))
+                }
+                Log.i(TAG, "Allow insecure: pinned cert sha256=$pin")
+                runNode = node.copy(pinnedCertSha256 = pin)
+            }
+
             val config = XrayConfigBuilder.build(
-                node, listenHost, listenPort, resolved,
+                runNode, listenHost, listenPort, resolved,
                 logLevel = if (debugLogging) "info" else "warning",
                 forwardPort = findFreePort()
             )
@@ -148,6 +162,10 @@ object XrayBridge {
             e.message ?: "Test failed"
         }
     }
+
+    private fun needsAutoPin(node: V2rayNode): Boolean =
+        !node.isCustom && node.allowInsecure && node.pinnedCertSha256.isBlank() &&
+            node.security == V2rayNode.SEC_TLS && node.protocol != V2rayNode.PROTOCOL_HYSTERIA2
 
     fun stop() {
         process?.let { p ->

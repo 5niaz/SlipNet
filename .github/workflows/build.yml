@@ -111,8 +111,8 @@ jobs:
 
       - name: Create signing key
         run: |
-          keytool -genkeypair -v -keystore slipnet-release.keystore -alias slipnet -keyalg RSA -keysize 2048 \
-            -validity 10000 -storepass slipnet123 -keypass slipnet123 -dname "CN=SlipNet Fork"
+          # Fixed fork key so updates install over the previous build
+          cp fork-signing.keystore slipnet-release.keystore
           printf "storeFile=../slipnet-release.keystore\nstorePassword=slipnet123\nkeyAlias=slipnet\nkeyPassword=slipnet123\n" > keystore.properties
 
       - name: Set up local.properties
