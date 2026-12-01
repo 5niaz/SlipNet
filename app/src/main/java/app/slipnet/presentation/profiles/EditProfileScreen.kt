@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -2593,6 +2594,52 @@ fun EditProfileScreen(
                             }
                             Spacer(Modifier.width(8.dp))
                         }
+                    }
+
+                    // Find & test public bridges (scanner)
+                    var showBridgeScanner by remember { mutableStateOf(false) }
+                    Surface(
+                        onClick = { showBridgeScanner = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Default.NetworkCheck,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Bridge Scanner",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Find & test public bridges",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    if (showBridgeScanner) {
+                        TorBridgeScannerDialog(
+                            onDismiss = { showBridgeScanner = false },
+                            onApply = { lines ->
+                                viewModel.updateTorBridgeLines(lines)
+                                showBridgeScanner = false
+                            }
+                        )
                     }
 
                     val context = LocalContext.current

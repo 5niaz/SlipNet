@@ -2,8 +2,8 @@ name: APK Build
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - bridge-scanner
   workflow_dispatch:
 
 env:
@@ -16,9 +16,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          token: ${{ secrets.SUBMODULE_TOKEN }}
+
+      - name: Init public submodules (dnstt-mobile is private and unused by the build)
+        run: |
+          git submodule sync
+          git submodule update --init --recursive -- app/src/main/rust/slipstream-rust app/src/main/rust/slipstream-rust-plus dnstt lyrebird noizdns vaydns vaydns-mobile
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -107,30 +109,11 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Decode Keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      - name: Create signing key
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > slipnet-release.keystore
-            echo "KEYSTORE_DECODED=true" >> $GITHUB_ENV
-          fi
-
-      - name: Create keystore.properties
-        if: env.KEYSTORE_DECODED == 'true'
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          cat > keystore.properties <<EOF
-          storeFile=../slipnet-release.keystore
-          storePassword=$KEYSTORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
-          # Strip leading whitespace from heredoc indentation
-          sed -i 's/^[[:space:]]*//' keystore.properties
+          keytool -genkeypair -v -keystore slipnet-release.keystore -alias slipnet -keyalg RSA -keysize 2048 \
+            -validity 10000 -storepass slipnet123 -keypass slipnet123 -dname "CN=SlipNet Fork"
+          printf "storeFile=../slipnet-release.keystore\nstorePassword=slipnet123\nkeyAlias=slipnet\nkeyPassword=slipnet123\n" > keystore.properties
 
       - name: Set up local.properties
         env:
@@ -141,9 +124,6 @@ jobs:
 
       - name: Build Full Release APK
         run: ./gradlew assembleFullRelease --no-daemon
-
-      - name: Build Lite Release APK
-        run: ./gradlew assembleLiteRelease --no-daemon
 
       - name: Collect release APKs
         run: |
