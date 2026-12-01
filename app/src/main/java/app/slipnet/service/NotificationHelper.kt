@@ -81,12 +81,12 @@ class NotificationHelper @Inject constructor(
         when (state) {
             is ConnectionState.Disconnected -> {
                 builder
-                    .setContentTitle("SlipNet")
+                    .setContentTitle("Nilmah net")
                     .setContentText("Disconnected")
             }
             is ConnectionState.Connecting -> {
                 builder
-                    .setContentTitle("SlipNet")
+                    .setContentTitle("Nilmah net")
                     .setContentText("Connecting...")
                     .setProgress(0, 0, true)
             }
@@ -137,13 +137,13 @@ class NotificationHelper @Inject constructor(
             }
             is ConnectionState.Disconnecting -> {
                 builder
-                    .setContentTitle("SlipNet")
+                    .setContentTitle("Nilmah net")
                     .setContentText("Disconnecting...")
                     .setProgress(0, 0, true)
             }
             is ConnectionState.Error -> {
                 builder
-                    .setContentTitle("SlipNet")
+                    .setContentTitle("Nilmah net")
                     .setContentText("Error: ${state.message}")
             }
         }

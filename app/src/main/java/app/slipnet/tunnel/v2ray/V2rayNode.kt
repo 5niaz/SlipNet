@@ -202,13 +202,17 @@ object XrayConfigBuilder {
      * @param resolvedAddress pre-resolved IP for [V2rayNode.address] (keeps the
      *   hostname as SNI/Host), or null to let Xray resolve it.
      */
+    /** A previous chain layer's SOCKS5 port that Xray must dial through. */
+    data class Upstream(val host: String, val port: Int, val username: String? = null, val password: String? = null)
+
     fun build(
         node: V2rayNode,
         listenHost: String,
         listenPort: Int,
         resolvedAddress: String? = null,
         logLevel: String = "warning",
-        forwardPort: Int = listenPort + 2
+        forwardPort: Int = listenPort + 2,
+        upstream: Upstream? = null
     ): String {
         // Xray 26 refuses VLESS/Trojan without TLS towards public addresses.
         // Many CDN configs (port 80, security=none) still rely on it, so dial
@@ -254,6 +258,8 @@ object XrayConfigBuilder {
             }
         }
 
+        if (upstream != null) applyUpstream(root, upstream, useForward && !node.isCustom)
+
         root.add("log", JsonObject().apply { addProperty("loglevel", logLevel) })
         // Our SOCKS inbound replaces whatever inbounds a custom config carried:
         // tun2socks / proxy-only clients connect here.
@@ -276,6 +282,75 @@ object XrayConfigBuilder {
             addAll(inboundsExtra)
         })
         return gson.toJson(root)
+    }
+
+    /**
+     * Chain mode: the proxy outbound dials through the previous layer's SOCKS5
+     * (dialerProxy), and DNS from tun2socks (UDP/53) is answered over TCP
+     * through the proxy, since layers like Tor cannot carry UDP.
+     */
+    private fun applyUpstream(root: JsonObject, up: Upstream, forwardMode: Boolean) {
+        val outbounds = root.getAsJsonArray("outbounds") ?: JsonArray().also { root.add("outbounds", it) }
+        outbounds.add(JsonObject().apply {
+            addProperty("tag", "chain-upstream")
+            addProperty("protocol", "socks")
+            add("settings", JsonObject().apply {
+                add("servers", JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("address", up.host)
+                        addProperty("port", up.port)
+                        if (!up.username.isNullOrBlank()) {
+                            add("users", JsonArray().apply {
+                                add(JsonObject().apply {
+                                    addProperty("user", up.username)
+                                    addProperty("pass", up.password ?: "")
+                                })
+                            })
+                        }
+                    })
+                })
+            })
+        })
+        val proxyTag = (outbounds.firstOrNull() as? JsonObject)?.get("tag")?.asString ?: "proxy"
+        val routing = root.getAsJsonObject("routing") ?: JsonObject().also { root.add("routing", it) }
+        val rules = routing.getAsJsonArray("rules") ?: JsonArray().also { routing.add("rules", it) }
+        if (forwardMode) {
+            // dokodemo forward → server goes out through the previous layer
+            for (r in rules) {
+                val o = r as JsonObject
+                if (o.getAsJsonArray("inboundTag")?.any { it.asString == "fwd-in" } == true) {
+                    o.addProperty("outboundTag", "chain-upstream")
+                }
+            }
+        } else {
+            val first = outbounds.firstOrNull() as? JsonObject
+            if (first != null) {
+                val ss = first.getAsJsonObject("streamSettings") ?: JsonObject().also { first.add("streamSettings", it) }
+                val sock = ss.getAsJsonObject("sockopt") ?: JsonObject().also { ss.add("sockopt", it) }
+                sock.addProperty("dialerProxy", "chain-upstream")
+            }
+        }
+        outbounds.add(JsonObject().apply {
+            addProperty("tag", "dns-out")
+            addProperty("protocol", "dns")
+            add("settings", JsonObject().apply {
+                addProperty("network", "tcp")
+                addProperty("address", "1.1.1.1")
+                addProperty("port", 53)
+            })
+            add("streamSettings", JsonObject().apply {
+                add("sockopt", JsonObject().apply { addProperty("dialerProxy", proxyTag) })
+            })
+        })
+        val dnsRule = JsonObject().apply {
+            addProperty("type", "field")
+            add("inboundTag", JsonArray().apply { add("socks-in") })
+            addProperty("network", "udp")
+            addProperty("port", "53")
+            addProperty("outboundTag", "dns-out")
+        }
+        val newRules = JsonArray().apply { add(dnsRule); addAll(rules) }
+        routing.add("rules", newRules)
     }
 
     /** Xray 26 rejects "allowInsecure"; drop it from pasted configs. */

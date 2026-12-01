@@ -81,7 +81,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.slipnet"
+        applicationId = "app.nilmahnet"
         minSdk = minSdkVersion
         targetSdk = 35
         versionCode = appVersionCode
@@ -126,7 +126,7 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter("ABI")
             val abi = abiFilter ?: "universal"
-            output.outputFileName = "SlipNet-v${appVersionName}-${flavorName}-${buildType.name}-${abi}.apk"
+            output.outputFileName = "NilmahNet-v${appVersionName}-${flavorName}-${buildType.name}-${abi}.apk"
         }
     }
 

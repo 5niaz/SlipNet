@@ -17,7 +17,8 @@ import javax.net.ssl.X509TrustManager
  * certificate and pins its SHA-256 (pinnedPeerCertSha256) for this session.
  */
 object CertPinner {
-    fun fetchLeafSha256(host: String, port: Int, sni: String?, timeoutMs: Int = 8000): String {
+    fun fetchLeafSha256(host: String, port: Int, sni: String?, timeoutMs: Int = 8000,
+                        socksProxy: InetSocketAddress? = null): String {
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
@@ -25,8 +26,10 @@ object CertPinner {
         })
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(null, trustAll, SecureRandom())
-        Socket().use { raw ->
-            raw.connect(InetSocketAddress(host, port), timeoutMs)
+        val rawSocket = if (socksProxy != null) Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, socksProxy)) else Socket()
+        rawSocket.use { raw ->
+            val target = if (socksProxy != null) InetSocketAddress.createUnresolved(host, port) else InetSocketAddress(host, port)
+            raw.connect(target, timeoutMs)
             raw.soTimeout = timeoutMs
             val ssl = ctx.socketFactory.createSocket(raw, sni?.takeIf { it.isNotBlank() } ?: host, port, true) as SSLSocket
             ssl.use {

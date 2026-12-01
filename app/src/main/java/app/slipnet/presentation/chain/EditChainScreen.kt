@@ -187,8 +187,7 @@ fun EditChainScreen(
 
                     OutlinedButton(
                         onClick = { showDropdown = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = availableProfiles.isNotEmpty()
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -199,6 +198,18 @@ fun EditChainScreen(
                         expanded = showDropdown,
                         onDismissRequest = { showDropdown = false }
                     ) {
+                        if (availableProfiles.isEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "No compatible profiles. Add a V2Ray, Tor, SSH, SOCKS5, DNSTT, NaiveProxy, Slipstream or DoH profile first.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                onClick = { showDropdown = false },
+                                enabled = false
+                            )
+                        }
                         availableProfiles.forEach { profile ->
                             DropdownMenuItem(
                                 text = {

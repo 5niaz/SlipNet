@@ -45,7 +45,8 @@ object XrayBridge {
         context: Context,
         node: V2rayNode,
         listenPort: Int,
-        listenHost: String = "127.0.0.1"
+        listenHost: String = "127.0.0.1",
+        upstream: XrayConfigBuilder.Upstream? = null
     ): Result<Unit> {
         stop()
         isReady = false
@@ -68,7 +69,8 @@ object XrayBridge {
             // Resolve the server hostname with the system resolver (Xray's Go
             // resolver has no /etc/resolv.conf on Android). The hostname stays
             // as SNI / Host header.
-            val resolved = if (!node.isCustom && !XrayConfigBuilder.isIpLiteral(node.address.trim())) {
+            // Behind another chain layer the hostname is resolved by that layer.
+            val resolved = if (upstream == null && !node.isCustom && !XrayConfigBuilder.isIpLiteral(node.address.trim())) {
                 resolve(node.address.trim())
             } else null
             if (resolved != null) Log.i(TAG, "Resolved ${node.address} -> $resolved")
@@ -78,7 +80,10 @@ object XrayBridge {
             if (needsAutoPin(node)) {
                 val sni = CertPinner.effectiveSni(node)
                 val pin = try {
-                    CertPinner.fetchLeafSha256(resolved ?: node.address.trim(), node.port, sni)
+                    CertPinner.fetchLeafSha256(
+                        resolved ?: node.address.trim(), node.port, sni,
+                        socksProxy = upstream?.let { java.net.InetSocketAddress(it.host, it.port) }
+                    )
                 } catch (e: Exception) {
                     return Result.failure(RuntimeException("TLS check to ${node.address}:${node.port} failed: ${e.message}"))
                 }
@@ -89,7 +94,8 @@ object XrayBridge {
             val config = XrayConfigBuilder.build(
                 runNode, listenHost, listenPort, resolved,
                 logLevel = if (debugLogging) "info" else "warning",
-                forwardPort = findFreePort()
+                forwardPort = findFreePort(),
+                upstream = upstream
             )
             val cfgFile = File(workDir, "config.json")
             cfgFile.writeText(config)

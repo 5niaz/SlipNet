@@ -34,11 +34,11 @@ fun AboutDialogContent() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "SlipNet VPN v${BuildConfig.VERSION_NAME}",
+            text = "Nilmah net v${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.titleMedium
         )
         Text(
-            text = "A free, source-available anti-censorship VPN tool designed to bypass internet restrictions. SlipNet tunnels your traffic through DNS, SSH, Tor, and other protocols to keep you connected when access is blocked.",
+            text = "A free, source-available anti-censorship VPN tool designed to bypass internet restrictions. Nilmah net tunnels your traffic through DNS, SSH, Tor, and other protocols to keep you connected when access is blocked.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -52,7 +52,7 @@ fun AboutDialogContent() {
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "github.com/anonvector/SlipNet",
+            text = "Based on SlipNet (AGPL-3.0): github.com/anonvector/SlipNet",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.clickable {
@@ -81,7 +81,7 @@ fun AboutDialogContent() {
 
         // Donate
         Text(
-            text = "Support SlipNet",
+            text = "Support the SlipNet project",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary
         )

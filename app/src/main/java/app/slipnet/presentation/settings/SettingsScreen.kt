@@ -848,7 +848,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "SlipNet VPN v${BuildConfig.VERSION_NAME}",
+                    text = "Nilmah net v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1430,7 +1430,7 @@ fun SettingsScreen(
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text("About SlipNet") },
+            title = { Text("About Nilmah net") },
             text = { AboutDialogContent() },
             confirmButton = {
                 TextButton(onClick = { showAboutDialog = false }) {
@@ -2485,7 +2485,7 @@ private fun DonateCard() {
                     .padding(horizontal = 12.dp)
             ) {
                 Text(
-                    text = "Support SlipNet",
+                    text = "Support the SlipNet project",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -2507,7 +2507,7 @@ private fun DonateCard() {
     if (showDonateDialog) {
         AlertDialog(
             onDismissRequest = { showDonateDialog = false },
-            title = { Text("Support SlipNet") },
+            title = { Text("Support the SlipNet project") },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)

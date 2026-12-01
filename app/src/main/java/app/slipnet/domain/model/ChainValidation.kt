@@ -33,21 +33,21 @@ object ChainValidation {
     val CHAINABLE_TYPES = setOf(
         TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS, TunnelType.SOAR, TunnelType.SLIPSTREAM,
         TunnelType.SSH, TunnelType.NAIVE, TunnelType.SNOWFLAKE, TunnelType.DOH,
-        TunnelType.SOCKS5
+        TunnelType.SOCKS5, TunnelType.VLESS
     )
 
     /** Tunnel types that can serve as an intermediate (non-final) layer. */
     val CAN_BE_INTERMEDIATE = setOf(
         TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS, TunnelType.SOAR, TunnelType.SLIPSTREAM,
         TunnelType.NAIVE, TunnelType.SNOWFLAKE, TunnelType.SOCKS5,
-        TunnelType.SSH, TunnelType.DOH
+        TunnelType.SSH, TunnelType.DOH, TunnelType.VLESS
     )
 
     /** Tunnel types that can serve as the final (innermost) layer. */
     val CAN_BE_FINAL = setOf(
         TunnelType.SSH, TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS, TunnelType.SOAR,
         TunnelType.SLIPSTREAM, TunnelType.NAIVE, TunnelType.SNOWFLAKE, TunnelType.DOH,
-        TunnelType.SOCKS5
+        TunnelType.SOCKS5, TunnelType.VLESS
     )
 
     /** What a tunnel type provides to the next layer in the chain. */
@@ -66,6 +66,8 @@ object ChainValidation {
         // with DoH name resolution, so the next layer (e.g. Tor) can CONNECT
         // through it to reach bridges/CDN endpoints that local DNS can't resolve.
         TunnelType.DOH -> LayerOutput.SOCKS5
+        // Xray exposes a local SOCKS5 inbound
+        TunnelType.VLESS -> LayerOutput.SOCKS5
         else -> null
     }
 
@@ -86,6 +88,8 @@ object ChainValidation {
         // TOR_PT_PROXY, giving Tor-over-DoH for regions where direct access
         // to bridge endpoints is blocked but a DoH resolver is still reachable.
         TunnelType.SNOWFLAKE -> input == LayerOutput.SOCKS5
+        // Xray dials its server through the previous SOCKS5 (dialerProxy)
+        TunnelType.VLESS -> input == LayerOutput.SOCKS5
         else -> false
     }
 
@@ -103,6 +107,7 @@ object ChainValidation {
         TunnelType.SNOWFLAKE -> "snowflake"
         TunnelType.DOH -> "doh"
         TunnelType.SOCKS5 -> "socks5"
+        TunnelType.VLESS -> "xray"
         else -> type.value
     }
 

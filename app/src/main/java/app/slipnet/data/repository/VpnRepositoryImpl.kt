@@ -977,7 +977,8 @@ class VpnRepositoryImpl @Inject constructor(
     suspend fun startTun2Socks(
         profile: ServerProfile,
         pfd: ParcelFileDescriptor,
-        socksPortOverride: Int? = null
+        socksPortOverride: Int? = null,
+        udpModeOverride: String? = null
     ): Result<Unit> {
         currentTunFd = pfd
 
@@ -1019,7 +1020,7 @@ class VpnRepositoryImpl @Inject constructor(
             disableQuic = disableQuic,
             rejectNonDnsUdp = rejectNonDnsUdp,
             // Xray's SOCKS inbound speaks standard UDP ASSOCIATE, not FWD_UDP
-            udpMode = if (profile.tunnelType == TunnelType.VLESS) "udp" else "tcp"
+            udpMode = udpModeOverride ?: if (profile.tunnelType == TunnelType.VLESS) "udp" else "tcp"
         )
 
         return if (hevResult.isSuccess) {

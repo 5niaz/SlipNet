@@ -65,7 +65,7 @@ import javax.inject.Inject
 class SlipNetVpnService : VpnService() {
 
     companion object {
-        private const val TAG = "SlipNetVpnService"
+        private const val TAG = "Nilmah netVpnService"
         const val ACTION_CONNECT = "app.slipnet.CONNECT"
         const val ACTION_DISCONNECT = "app.slipnet.DISCONNECT"
         const val ACTION_RECONNECT = "app.slipnet.RECONNECT"
@@ -389,7 +389,7 @@ class SlipNetVpnService : VpnService() {
 
             // Acquire WakeLock with timeout (Chinese OEM ROMs kill indefinite WakeLocks)
             if (wakeLock == null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SlipNet:VpnWakeLock").apply {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nilmah net:VpnWakeLock").apply {
                     setReferenceCounted(false)
                     acquire(WAKELOCK_TIMEOUT_MS)
                 }
@@ -408,7 +408,7 @@ class SlipNetVpnService : VpnService() {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                     else -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wifiManager?.createWifiLock(wifiMode, "SlipNet:VpnWifiLock")?.apply {
+                wifiLock = wifiManager?.createWifiLock(wifiMode, "Nilmah net:VpnWifiLock")?.apply {
                     setReferenceCounted(false)
                     acquire()
                 }
@@ -654,7 +654,7 @@ class SlipNetVpnService : VpnService() {
 
             val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (wakeLock == null) {
-                wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "SlipNet:VpnWakeLock").apply {
+                wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Nilmah net:VpnWakeLock").apply {
                     setReferenceCounted(false)
                     acquire(WAKELOCK_TIMEOUT_MS)
                 }
@@ -668,7 +668,7 @@ class SlipNetVpnService : VpnService() {
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q -> android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                     else -> android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wifiManager?.createWifiLock(wifiMode, "SlipNet:VpnWifiLock")?.apply {
+                wifiLock = wifiManager?.createWifiLock(wifiMode, "Nilmah net:VpnWifiLock")?.apply {
                     setReferenceCounted(false)
                     acquire()
                 }
@@ -937,7 +937,10 @@ class SlipNetVpnService : VpnService() {
         }
 
         // Start tun2socks on the final proxy port
-        val tun2socksResult = vpnRepository.startTun2Socks(profiles.first(), vpnInterface!!)
+        val tun2socksResult = vpnRepository.startTun2Socks(
+            profiles.first(), vpnInterface!!,
+            udpModeOverride = if (profiles.last().tunnelType == TunnelType.VLESS) "udp" else null
+        )
         if (tun2socksResult.isFailure) {
             connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
             for (layer in activeChainLayers.reversed()) stopLayer(layer)
@@ -1288,6 +1291,20 @@ class SlipNetVpnService : VpnService() {
                         listenHost = layerHost,
                         dnsHost = remoteDns
                     )
+                }
+            }
+            TunnelType.VLESS -> {
+                val up = if (prevPort > 0 && prevLayerType != null &&
+                    app.slipnet.domain.model.ChainValidation.outputType(prevLayerType) ==
+                    app.slipnet.domain.model.LayerOutput.SOCKS5
+                ) {
+                    app.slipnet.tunnel.v2ray.XrayConfigBuilder.Upstream(
+                        prevHost, prevPort, prevProfile?.socksUsername, prevProfile?.socksPassword
+                    ).also { Log.i(TAG, "V2Ray[$layerIndex]: dialing through SOCKS5 ${it.host}:${it.port}") }
+                } else null
+                XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
+                withContext(Dispatchers.IO) {
+                    XrayBridge.start(this@SlipNetVpnService, profile.toV2rayNode(), layerPort, layerHost, up)
                 }
             }
             else -> Result.failure(Exception("${profile.tunnelType.displayName} cannot be used in a chain"))
@@ -5257,7 +5274,7 @@ class SlipNetVpnService : VpnService() {
     private suspend fun establishVpnInterface(dnsServer: String): ParcelFileDescriptor? {
         val mtu = try { preferencesDataStore.vpnMtu.first() } catch (_: Exception) { VPN_MTU }
         val builder = Builder()
-            .setSession("SlipNet VPN")
+            .setSession("Nilmah net")
             .setMtu(mtu)
             .addAddress(VPN_ADDRESS, 32)
             .addDnsServer(dnsServer)

@@ -272,7 +272,7 @@ fun MainScreen(
                 viewModel.parseImportConfig(contents)
             } else {
                 scope.launch {
-                    snackbarHostState.showSnackbar("Invalid QR code: not a SlipNet config")
+                    snackbarHostState.showSnackbar("Invalid QR code: not a Nilmah net config")
                 }
             }
         }
@@ -436,7 +436,7 @@ fun MainScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "SlipNet",
+                            text = "Nilmah net",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -999,10 +999,10 @@ fun MainScreen(
     if (showLiteInfoDialog) {
         AlertDialog(
             onDismissRequest = { showLiteInfoDialog = false },
-            title = { Text("SlipNet Lite") },
+            title = { Text("Nilmah net Lite") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("SlipNet Lite is a lightweight version with a smaller app size.")
+                    Text("Nilmah net Lite is a lightweight version with a smaller app size.")
                     Text("Included protocols:", fontWeight = FontWeight.Bold)
                     Text("• Slipstream / Slipstream + SSH")
                     Text("• DNSTT / DNSTT + SSH")
@@ -1027,7 +1027,7 @@ fun MainScreen(
     if (showShareDialog) {
         AlertDialog(
             onDismissRequest = { showShareDialog = false },
-            title = { Text("Share SlipNet") },
+            title = { Text("Share Nilmah net") },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -1141,7 +1141,7 @@ fun MainScreen(
             },
             title = { Text("Disable Battery Optimization") },
             text = {
-                Text("For reliable VPN operation, disable battery optimization for SlipNet. " +
+                Text("For reliable VPN operation, disable battery optimization for Nilmah net. " +
                      "Without this, Android may suspend the VPN when the screen is off.")
             },
             confirmButton = {
@@ -1734,7 +1734,7 @@ fun MainScreen(
     if (uiState.showFirstLaunchAbout) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissFirstLaunchAbout() },
-            title = { Text("Welcome to SlipNet") },
+            title = { Text("Welcome to Nilmah net") },
             text = { AboutDialogContent() },
             confirmButton = {
                 TextButton(onClick = { viewModel.dismissFirstLaunchAbout() }) {
@@ -2320,19 +2320,19 @@ private fun AddMenuGridItem(
 private fun shareGithubLink(context: Context) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "SlipNet VPN")
-        putExtra(Intent.EXTRA_TEXT, "Download SlipNet VPN:\nhttps://github.com/anonvector/SlipNet/releases/latest")
+        putExtra(Intent.EXTRA_SUBJECT, "Nilmah net")
+        putExtra(Intent.EXTRA_TEXT, "Download Nilmah net:\nhttps://github.com/5niaz/SlipNet/releases/latest")
     }
-    context.startActivity(Intent.createChooser(intent, "Share SlipNet"))
+    context.startActivity(Intent.createChooser(intent, "Share Nilmah net"))
 }
 
 private fun shareTelegramLink(context: Context) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "SlipNet VPN")
-        putExtra(Intent.EXTRA_TEXT, "Join SlipNet VPN on Telegram:\nhttps://t.me/SlipNet_app")
+        putExtra(Intent.EXTRA_SUBJECT, "Nilmah net")
+        putExtra(Intent.EXTRA_TEXT, "Join the SlipNet community on Telegram:\nhttps://t.me/SlipNet_app")
     }
-    context.startActivity(Intent.createChooser(intent, "Share SlipNet"))
+    context.startActivity(Intent.createChooser(intent, "Share Nilmah net"))
 }
 
 private fun shareApk(context: Context) {
@@ -2344,7 +2344,7 @@ private fun shareApk(context: Context) {
         val splits = appInfo.splitSourceDirs
         if (splits.isNullOrEmpty()) {
             val sourceApk = java.io.File(appInfo.sourceDir)
-            val sharedApk = java.io.File(sharedDir, "SlipNet-v${app.slipnet.BuildConfig.VERSION_NAME}.apk")
+            val sharedApk = java.io.File(sharedDir, "Nilmah net-v${app.slipnet.BuildConfig.VERSION_NAME}.apk")
             sourceApk.copyTo(sharedApk, overwrite = true)
 
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", sharedApk)
@@ -2353,9 +2353,9 @@ private fun shareApk(context: Context) {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share SlipNet"))
+            context.startActivity(Intent.createChooser(intent, "Share Nilmah net"))
         } else {
-            val apksFile = java.io.File(sharedDir, "SlipNet-v${app.slipnet.BuildConfig.VERSION_NAME}.apks")
+            val apksFile = java.io.File(sharedDir, "Nilmah net-v${app.slipnet.BuildConfig.VERSION_NAME}.apks")
             java.util.zip.ZipOutputStream(apksFile.outputStream().buffered()).use { zip ->
                 val allApks = listOf(appInfo.sourceDir) + splits
                 for (path in allApks) {
@@ -2372,7 +2372,7 @@ private fun shareApk(context: Context) {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share SlipNet"))
+            context.startActivity(Intent.createChooser(intent, "Share Nilmah net"))
         }
     } catch (_: Exception) { }
 }
