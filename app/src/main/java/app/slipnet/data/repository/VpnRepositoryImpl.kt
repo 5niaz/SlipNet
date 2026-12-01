@@ -1017,7 +1017,9 @@ class VpnRepositoryImpl @Inject constructor(
             ipv4Address = "10.255.255.1",
             ipv6Address = "fd00::1",
             disableQuic = disableQuic,
-            rejectNonDnsUdp = rejectNonDnsUdp
+            rejectNonDnsUdp = rejectNonDnsUdp,
+            // Xray's SOCKS inbound speaks standard UDP ASSOCIATE, not FWD_UDP
+            udpMode = if (profile.tunnelType == TunnelType.VLESS) "udp" else "tcp"
         )
 
         return if (hevResult.isSuccess) {

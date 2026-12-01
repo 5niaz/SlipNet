@@ -49,7 +49,9 @@ object HevSocks5Tunnel {
         ipv4Address: String = "10.255.255.1",
         ipv6Address: String = "fd00::1",
         disableQuic: Boolean = true,
-        rejectNonDnsUdp: Boolean = false
+        rejectNonDnsUdp: Boolean = false,
+        /** "tcp" = SlipNet FWD_UDP over TCP; "udp" = standard SOCKS5 UDP ASSOCIATE (Xray). */
+        udpMode: String = "tcp"
     ): Result<Unit> {
         if (!isLibraryLoaded) {
             return Result.failure(IllegalStateException("Native library not loaded"))
@@ -69,7 +71,8 @@ object HevSocks5Tunnel {
             enableUdpTunneling = enableUdpTunneling,
             mtu = mtu,
             ipv4Address = ipv4Address,
-            ipv6Address = ipv6Address
+            ipv6Address = ipv6Address,
+            udpMode = udpMode
         )
 
         Log.i(TAG, "========================================")
@@ -178,7 +181,8 @@ object HevSocks5Tunnel {
         enableUdpTunneling: Boolean,
         mtu: Int,
         ipv4Address: String,
-        ipv6Address: String
+        ipv6Address: String,
+        udpMode: String = "tcp"
     ): String {
         val sb = StringBuilder()
 
@@ -194,7 +198,7 @@ object HevSocks5Tunnel {
         // UDP tunneling via 'tcp' mode sends FWD_UDP (cmd 0x05) to the SOCKS5 proxy.
         // Supported by: SSH SOCKS5, DohBridge, SlipstreamSocksBridge, DNSTT (remote Dante).
         if (enableUdpTunneling) {
-            sb.appendLine("  udp: 'tcp'")
+            sb.appendLine("  udp: '${if (udpMode == "udp") "udp" else "tcp"}'")
         }
 
         if (!socksUsername.isNullOrBlank() && !socksPassword.isNullOrBlank()) {
