@@ -1,3 +1,21 @@
+# Nilmah net
+
+Nilmah net is a modified version of [SlipNet](https://github.com/anonvector/SlipNet) by Anonvector, released under the same GNU AGPL-3.0 license.
+
+Changes in this version:
+- V2Ray (Xray core) tunnel type: VLESS, VMess, Trojan, Shadowsocks, SOCKS, Hysteria2 and WireGuard links, subscriptions and raw Xray JSON, with a v2rayNG-style editor.
+- "Allow insecure" for Xray 26 through automatic certificate pinning.
+- VPN-mode DNS/UDP through standard SOCKS5 UDP ASSOCIATE for V2Ray.
+- Chains: V2Ray profiles can be any layer, for example Tor then V2Ray, or V2Ray then Tor.
+- Tor bridge scanner.
+- App renamed to Nilmah net (package app.nilmahnet). Config links keep the slipnet:// format for compatibility.
+
+Builds: see the Releases page of this repository.
+
+---
+
+The original SlipNet README follows.
+
 # SlipNet
 
 > **SlipNet is NOT available on any app store.** Any version you find on Google Play, the Apple App Store, or any other marketplace is **not published by us** and may be outdated, modified, or unsafe. The only official sources are this GitHub repository and our [Telegram channel](https://t.me/SlipNet_app).

@@ -82,10 +82,16 @@ object XrayBridge {
                 val pin = try {
                     CertPinner.fetchLeafSha256(
                         resolved ?: node.address.trim(), node.port, sni,
+                        // Tor circuits can take a while to open: allow more time behind a layer.
+                        timeoutMs = if (upstream != null) 45000 else 8000,
                         socksProxy = upstream?.let { java.net.InetSocketAddress(it.host, it.port) }
                     )
                 } catch (e: Exception) {
-                    return Result.failure(RuntimeException("TLS check to ${node.address}:${node.port} failed: ${e.message}"))
+                    return Result.failure(RuntimeException(
+                        "TLS check to ${node.address}:${node.port}" +
+                            (if (upstream != null) " through the previous chain layer" else "") +
+                            " failed: ${e.message}"
+                    ))
                 }
                 Log.i(TAG, "Allow insecure: pinned cert sha256=$pin")
                 runNode = node.copy(pinnedCertSha256 = pin)

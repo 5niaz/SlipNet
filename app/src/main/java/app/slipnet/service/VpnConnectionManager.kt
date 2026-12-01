@@ -201,6 +201,10 @@ class VpnConnectionManager @Inject constructor(
         // Map raw Java/Go exception messages to user-friendly text
         val lower = raw.lowercase()
         return when {
+            lower.contains("through the previous chain layer") && lower.contains("timed out") ->
+                "V2Ray server did not answer through the chain — it may be offline or block Tor exit IPs"
+            lower.contains("tls check to") && lower.contains("timed out") ->
+                "V2Ray server did not answer (TLS check timed out) — it may be offline or blocked"
             // Timeouts (Java + Go)
             lower.contains("i/o timeout") || lower.contains("dial tcp") && lower.contains("timeout") ->
                 "DNS tunnel timed out — server may be unreachable or blocked"
