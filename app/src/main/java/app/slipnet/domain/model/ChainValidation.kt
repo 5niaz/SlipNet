@@ -140,7 +140,7 @@ object ChainValidation {
         val groups = mutableSetOf<String>()
         for (p in profiles) {
             val group = bridgeGroup(p.tunnelType)
-            if (group == "ssh" || group == "socks5") continue  // SSH and SOCKS5 support multiple instances
+            if (group == "ssh" || group == "socks5" || group == "xray") continue  // multi-instance  // SSH and SOCKS5 support multiple instances
             if (!groups.add(group)) {
                 return "Cannot have two profiles using the same tunnel type (${p.tunnelType.displayName})"
             }

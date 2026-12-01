@@ -1115,7 +1115,7 @@ class VpnRepositoryImpl @Inject constructor(
             }
             TunnelType.VLESS -> {
                 Log.d(TAG, "Stopping Xray core")
-                XrayBridge.stop()
+                XrayBridge.stopAll()
             }
             TunnelType.SOAR -> {
                 Log.d(TAG, "Stopping Soar: bridge first, then Soar")

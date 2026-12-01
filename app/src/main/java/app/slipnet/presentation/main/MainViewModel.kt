@@ -449,6 +449,7 @@ class MainViewModel @Inject constructor(
                 state is ConnectionState.Connecting
 
         viewModelScope.launch {
+            chainRepository.clearActiveChain()
             setActiveProfileUseCase(profile.id)
         }
 

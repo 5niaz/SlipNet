@@ -23,9 +23,37 @@ import java.util.concurrent.CopyOnWriteArrayList
  * VlessBridge. Because the app is excluded from its own VPN
  * (addDisallowedApplication), Xray's outbound sockets bypass the tunnel.
  */
-object XrayBridge {
-    private const val TAG = "XrayBridge"
-    private const val BINARY_NAME = "libxray.so"
+object XrayBridge : XrayCore("default") {
+    private val chainInstances = java.util.concurrent.ConcurrentHashMap<String, XrayCore>()
+
+    /** A separate Xray process for a chain layer (several V2Ray layers can run at once). */
+    fun createInstance(name: String): XrayCore {
+        chainInstances.remove(name)?.stop()
+        return XrayCore(name).also {
+            it.debugLogging = debugLogging
+            chainInstances[name] = it
+        }
+    }
+
+    fun stopAll() {
+        stop()
+        chainInstances.values.forEach { it.stop() }
+        chainInstances.clear()
+    }
+
+    fun anyRunning(): Boolean = isRunning() || chainInstances.values.any { it.isRunning() }
+
+    fun allHealthy(): Boolean {
+        val all = listOf<XrayCore>(this).filter { it.isRunning() } + chainInstances.values
+        return all.isNotEmpty() && all.all { it.isClientHealthy() }
+    }
+}
+
+open class XrayCore(private val instanceName: String) {
+    companion object {
+        private const val TAG = "XrayBridge"
+        private const val BINARY_NAME = "libxray.so"
+    }
 
     private var process: Process? = null
     @Volatile var isReady = false
@@ -103,7 +131,7 @@ object XrayBridge {
                 forwardPort = findFreePort(),
                 upstream = upstream
             )
-            val cfgFile = File(workDir, "config.json")
+            val cfgFile = File(workDir, if (instanceName == "default") "config.json" else "config-$instanceName.json")
             cfgFile.writeText(config)
 
             Log.i(TAG, "Starting Xray: ${node.summary()} -> socks://$listenHost:$listenPort")
@@ -160,7 +188,7 @@ object XrayBridge {
         return try {
             val workDir = File(context.filesDir, "xray").apply { mkdirs() }
             copyGeoAssets(context, workDir)
-            val f = File(workDir, "test.json")
+            val f = File(workDir, "test-$instanceName.json")
             f.writeText(XrayConfigBuilder.build(node, "127.0.0.1", 10999))
             val pb = ProcessBuilder(bin, "run", "-test", "-c", f.absolutePath)
             pb.environment()["XRAY_LOCATION_ASSET"] = workDir.absolutePath

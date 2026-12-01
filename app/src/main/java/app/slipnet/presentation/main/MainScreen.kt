@@ -408,17 +408,16 @@ fun MainScreen(
                         pendingConnectAfterBatteryPrompt = true
                         pendingProfileAfterBatteryPrompt = null
                         // If on Chains tab, remember the active chain for after the battery dialog
-                        pendingChainAfterBatteryPrompt = if (selectedTab == 1 && hasChains) uiState.activeChain else null
+                        pendingChainAfterBatteryPrompt = uiState.activeChain
                         showBatteryOptDialog = true
                         return
                     }
 
                     // If on Chains tab, connect the active chain; otherwise connect active profile
-                    if (selectedTab == 1 && hasChains) {
-                        val chain = uiState.activeChain
-                        if (chain != null) {
-                            proceedWithChainConnect(chain)
-                        }
+                    // One selection at a time: a selected chain wins, else the selected profile
+                    val chain = uiState.activeChain
+                    if (chain != null) {
+                        proceedWithChainConnect(chain)
                     } else {
                         proceedWithConnect()
                     }
@@ -772,7 +771,7 @@ fun MainScreen(
 
                                     ProfileListItem(
                                         profile = profile,
-                                        isSelected = profile.isActive,
+                                        isSelected = profile.isActive && uiState.activeChain == null,
                                         isConnected = isConnected,
                                         pingResult = uiState.pingResults[profile.id],
                                         onClick = { viewModel.setActiveProfile(profile) },

@@ -922,6 +922,22 @@ class SlipNetVpnService : VpnService() {
             }
         }
 
+        // Outer layers like Tor start before the VPN; bring it up now if no
+        // layer did (otherwise tun2socks below would get a null interface).
+        if (!isProxyOnly && vpnInterface == null) {
+            vpnInterface = establishVpnInterface(dnsServer)
+            if (vpnInterface == null) {
+                connectionManager.onVpnError("Failed to establish VPN interface")
+                for (layer in startedLayers.reversed()) stopLayer(layer)
+                activeChainLayers = emptyList()
+                currentChainId = -1
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+            delay(200)
+        }
+
         // Store chain layers for cleanup
         activeChainLayers = startedLayers.toList()
         // Track the final layer's tunnel type for stats
@@ -1303,8 +1319,9 @@ class SlipNetVpnService : VpnService() {
                     ).also { Log.i(TAG, "V2Ray[$layerIndex]: dialing through SOCKS5 ${it.host}:${it.port}") }
                 } else null
                 XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
+                val xray = XrayBridge.createInstance("chain-xray-$layerIndex")
                 withContext(Dispatchers.IO) {
-                    XrayBridge.start(this@SlipNetVpnService, profile.toV2rayNode(), layerPort, layerHost, up)
+                    xray.start(this@SlipNetVpnService, profile.toV2rayNode(), layerPort, layerHost, up)
                 }
             }
             else -> Result.failure(Exception("${profile.tunnelType.displayName} cannot be used in a chain"))
@@ -1341,7 +1358,7 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.DOH -> DohBridge.stop()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.stopAll()
-            TunnelType.VLESS -> XrayBridge.stop()
+            TunnelType.VLESS -> XrayBridge.stopAll()
             else -> {}
         }
     }
@@ -3384,7 +3401,7 @@ class SlipNetVpnService : VpnService() {
 
         fun fail(msg: String) {
             connectionManager.onVpnError(msg)
-            XrayBridge.stop()
+            XrayBridge.stopAll()
             vpnInterface?.close()
             vpnInterface = null
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -3812,7 +3829,7 @@ class SlipNetVpnService : VpnService() {
                             Socks5ProxyBridge.getInstance("chain-socks5-$it")?.isRunning() == true
                         }
                     }
-                    TunnelType.VLESS -> XrayBridge.isRunning()
+                    TunnelType.VLESS -> XrayBridge.anyRunning()
                     TunnelType.SOAR, TunnelType.SOAR_SSH -> SoarBridge.isRunning()
                 }
 
@@ -5190,7 +5207,7 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.VLESS -> {
                 Log.d(TAG, "Stopping VLESS bridge")
-                XrayBridge.stop()
+                XrayBridge.stopAll()
             }
             TunnelType.SOAR -> {
                 Log.d(TAG, "Stopping Soar: bridge first, then Soar")
@@ -5254,7 +5271,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.NAIVE -> NaiveBridge.isClientHealthy() && NaiveSocksBridge.isClientHealthy()
             TunnelType.SNOWFLAKE -> SnowflakeBridge.isClientHealthy() && TorSocksBridge.isClientHealthy()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.isRunning() && Socks5ProxyBridge.isClientHealthy()
-            TunnelType.VLESS -> XrayBridge.isRunning() && XrayBridge.isClientHealthy()
+            TunnelType.VLESS -> XrayBridge.anyRunning() && XrayBridge.allHealthy()
             TunnelType.SOAR -> SoarBridge.isClientHealthy() && Socks5ProxyBridge.isClientHealthy()
             TunnelType.SOAR_SSH -> SoarBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
         }
