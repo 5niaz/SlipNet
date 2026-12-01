@@ -140,7 +140,7 @@ jobs:
           ls -la app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray
 
       - name: Build Full Release APK
-        run: ./gradlew assembleFullRelease --no-daemon
+        run: ./gradlew assembleFullRelease --no-daemon --stacktrace
 
       - name: Collect release APKs
         run: |
