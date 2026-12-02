@@ -1,5 +1,8 @@
 # Nilmah net
 
+> **New:** MASQUE (WARP) with free config fetch and endpoint scanner. See [CHANGELOG.md](CHANGELOG.md) for all changes / تغییرات.
+
+
 Nilmah net is a modified version of [SlipNet](https://github.com/anonvector/SlipNet) by Anonvector, released under the same GNU AGPL-3.0 license.
 
 Changes in this version:
