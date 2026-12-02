@@ -55,6 +55,7 @@ fun V2rayNodeEditor(
     onImport: (String) -> String?,
     shareLink: () -> String?,
     onTest: () -> Unit,
+    masque: MasqueUi = MasqueUi(),
 ) {
     val clipboard = LocalClipboardManager.current
     var importMessage by remember { mutableStateOf<String?>(null) }
@@ -97,9 +98,21 @@ fun V2rayNodeEditor(
                         if (p == V2rayNode.PROTOCOL_VMESS && method !in V2rayNode.VMESS_CIPHERS) method = "auto"
                         if (p == V2rayNode.PROTOCOL_TROJAN && security == V2rayNode.SEC_NONE) security = V2rayNode.SEC_TLS
                         if (p == V2rayNode.PROTOCOL_HYSTERIA2) security = V2rayNode.SEC_TLS
+                        if (p == V2rayNode.PROTOCOL_MASQUE) {
+                            security = V2rayNode.SEC_NONE
+                            if (sni.isBlank()) sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI
+                            if (mode != "h2") mode = "h3"
+                            if (address.isBlank()) address = "162.159.198.1"
+                            if (customJson.isNotBlank() && !customJson.contains("private_key")) customJson = ""
+                        }
                     }
                 }
             )
+
+            if (node.isMasque) {
+                MasqueSection(node, masque, ::upd)
+                return@Section
+            }
 
             if (node.isCustom) {
                 OutlinedTextField(
@@ -197,7 +210,7 @@ fun V2rayNodeEditor(
             }
         }
 
-        if (!node.isCustom && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+        if (!node.isCustom && !node.isMasque && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
             Section("Security") {
                 if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
                     Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
@@ -241,7 +254,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Test config with Xray core")
+            Text(if (node.isMasque) "Test MASQUE connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -319,6 +332,74 @@ private fun Dropdown(
                     expanded = false
                     onSelect(opt)
                 })
+            }
+        }
+    }
+}
+
+/** State and actions for the MASQUE (WARP) part of the editor. */
+data class MasqueUi(
+    val busy: Boolean = false,
+    val message: String? = null,
+    val results: List<app.slipnet.tunnel.masque.Masque.ScanResult> = emptyList(),
+    val onRegister: () -> Unit = {},
+    val onImportAccount: (String) -> String? = { null },
+    val onScan: () -> Unit = {},
+    val onUse: (app.slipnet.tunnel.masque.Masque.ScanResult) -> Unit = {},
+)
+
+@Composable
+private fun MasqueSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    var pasteMsg by remember { mutableStateOf<String?>(null) }
+    val hasAccount = node.customJson.contains("private_key")
+
+    Hint(
+        if (hasAccount) "WARP account: ready" else "No WARP account yet. Get a free one from Cloudflare, or paste a usque config.json."
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        androidx.compose.material3.Button(onClick = ui.onRegister, enabled = !ui.busy, modifier = Modifier.weight(1f)) {
+            Text(if (hasAccount) "New WARP config" else "Get WARP config")
+        }
+        OutlinedButton(onClick = {
+            val t = clipboard.getText()?.text.orEmpty()
+            pasteMsg = if (t.isBlank()) "Clipboard is empty" else (ui.onImportAccount(t) ?: "Imported")
+        }, enabled = !ui.busy, modifier = Modifier.weight(1f)) {
+            Text("Paste config")
+        }
+    }
+    pasteMsg?.let { Hint(it) }
+
+    Field("Endpoint IP", node.address, "162.159.198.1") { v -> upd { address = v.trim() } }
+    Dropdown("Port", node.port.toString(), app.slipnet.tunnel.masque.Masque.PORTS.map { it.toString() }) { v ->
+        upd { port = v.toInt() }
+    }
+    Field("Custom port", node.port.toString(), "443", number = true) { v -> upd { port = v.filter(Char::isDigit).take(5).toIntOrNull() ?: 0 } }
+    Dropdown("Transport", node.mode.ifBlank { "h3" }, listOf("h3", "h2"), {
+        if (it == "h2") "HTTP/2 (TCP + TLS)" else "HTTP/3 (QUIC, UDP)"
+    }) { v -> upd { mode = v } }
+    Field("SNI", node.sni, app.slipnet.tunnel.masque.Masque.DEFAULT_SNI) { v -> upd { sni = v.trim() } }
+
+    OutlinedButton(onClick = ui.onScan, enabled = !ui.busy && hasAccount, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (ui.busy) "Working…" else "Scan for working endpoints")
+    }
+    if (ui.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    ui.message?.let { Hint(it) }
+    Hint("Disconnect the VPN before scanning, so results reflect your real network.")
+    ui.results.take(10).forEach { r ->
+        val selected = r.ip == node.address && r.port == node.port
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { ui.onUse(r) },
+            colors = CardDefaults.cardColors(
+                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Row(Modifier.padding(10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${r.ip}:${r.port}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
+                Text("${r.rttMs} ms · ${r.verifiedMs ?: "-"} ms", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

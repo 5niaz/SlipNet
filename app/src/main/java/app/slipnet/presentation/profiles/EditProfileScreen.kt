@@ -1352,7 +1352,16 @@ fun EditProfileScreen(
                         onChange = { viewModel.updateV2rayNode(it) },
                         onImport = { viewModel.importV2rayLink(it) },
                         shareLink = { viewModel.v2rayShareLink() },
-                        onTest = { viewModel.testV2rayConfig() }
+                        onTest = { viewModel.testV2rayConfig() },
+                        masque = MasqueUi(
+                            busy = uiState.masqueBusy,
+                            message = uiState.masqueMessage,
+                            results = uiState.masqueScanResults,
+                            onRegister = { viewModel.masqueRegister() },
+                            onImportAccount = { viewModel.masqueImportAccount(it) },
+                            onScan = { viewModel.masqueScan() },
+                            onUse = { viewModel.masqueUseEndpoint(it) }
+                        )
                     )
                 }
 

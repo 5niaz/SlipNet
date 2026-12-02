@@ -136,6 +136,13 @@ object ChainValidation {
             }
         }
 
+        // MASQUE (usque) dials Cloudflare itself over QUIC: only as the first layer
+        for ((i, p) in profiles.withIndex()) {
+            if (i > 0 && p.tunnelType == TunnelType.VLESS && p.v2rayConfig.contains("\"protocol\":\"masque\"")) {
+                return "${p.name}: MASQUE (WARP) can only be the first (top) layer"
+            }
+        }
+
         // Check no duplicate bridge groups (SSH supports multi-instance)
         val groups = mutableSetOf<String>()
         for (p in profiles) {

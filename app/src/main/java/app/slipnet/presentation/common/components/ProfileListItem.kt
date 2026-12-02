@@ -1,5 +1,7 @@
 package app.slipnet.presentation.common.components
 
+import app.slipnet.domain.model.typeLabel
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -302,7 +304,7 @@ fun ProfileListItem(
                 Text(
                     text = when (profile.tunnelType) {
                         TunnelType.SNOWFLAKE -> EditProfileViewModel.detectBridgeType(profile.torBridgeLines).displayName
-                        else -> profile.tunnelType.displayName
+                        else -> profile.typeLabel
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

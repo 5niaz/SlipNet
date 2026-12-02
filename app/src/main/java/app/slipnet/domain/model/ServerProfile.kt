@@ -267,3 +267,8 @@ enum class DnsTransport(val value: String, val displayName: String) {
 }
 
 
+
+/** Tunnel label for lists; MASQUE profiles ride on the V2Ray type internally. */
+val ServerProfile.typeLabel: String
+    get() = if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"masque\"")) "MASQUE (WARP)"
+    else tunnelType.displayName

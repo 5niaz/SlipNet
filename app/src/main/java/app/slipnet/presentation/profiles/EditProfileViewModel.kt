@@ -207,6 +207,10 @@ data class EditProfileUiState(
     val v2rayNode: app.slipnet.tunnel.v2ray.V2rayNode = app.slipnet.tunnel.v2ray.V2rayNode(),
     val v2rayError: String? = null,
     val v2rayTestResult: String? = null,
+    // MASQUE (WARP)
+    val masqueBusy: Boolean = false,
+    val masqueMessage: String? = null,
+    val masqueScanResults: List<app.slipnet.tunnel.masque.Masque.ScanResult> = emptyList(),
     val vlessUuid: String = "",
     val vlessUuidError: String? = null,
     val vlessSecurity: String = "tls",
@@ -302,11 +306,20 @@ class EditProfileViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val profileId: Long? = savedStateHandle.get<Long>("profileId")
-    private val initialTunnelType: TunnelType = savedStateHandle.get<String>("tunnelType")
-        ?.let { TunnelType.fromValue(it) } ?: TunnelType.DNSTT
+    private val initialTypeArg: String? = savedStateHandle.get<String>("tunnelType")
+    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque") TunnelType.VLESS
+        else initialTypeArg?.let { TunnelType.fromValue(it) } ?: TunnelType.DNSTT
 
     private val _uiState = MutableStateFlow(
-        EditProfileUiState(profileId = profileId, tunnelType = initialTunnelType)
+        EditProfileUiState(
+            profileId = profileId, tunnelType = initialTunnelType,
+            v2rayNode = if (initialTypeArg == "masque") app.slipnet.tunnel.v2ray.V2rayNode(
+                protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_MASQUE,
+                address = "162.159.198.1", port = 443,
+                sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI,
+                mode = app.slipnet.tunnel.masque.Masque.MODE_H3
+            ) else app.slipnet.tunnel.v2ray.V2rayNode()
+        )
     )
     val uiState: StateFlow<EditProfileUiState> = _uiState.asStateFlow()
 
@@ -701,7 +714,9 @@ class EditProfileViewModel @Inject constructor(
     /** Fill the V2Ray form from a share link or Xray JSON. Returns an error message or null. */
     fun importV2rayLink(text: String): String? {
         val t = text.trim()
-        val node = if (t.startsWith("{")) {
+        val node = if (app.slipnet.tunnel.masque.Masque.isAccount(t)) {
+            app.slipnet.tunnel.masque.Masque.nodeFromAccount(t)
+        } else if (t.startsWith("{")) {
             app.slipnet.tunnel.v2ray.V2rayNode(protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_CUSTOM, customJson = t)
         } else {
             val link = app.slipnet.tunnel.v2ray.V2rayLinks.extractLinks(t).firstOrNull() ?: t
@@ -716,6 +731,84 @@ class EditProfileViewModel @Inject constructor(
             nameError = null
         )
         return null
+    }
+
+    /** Register a free Cloudflare WARP device and put its keys on the MASQUE node. */
+    fun masqueRegister() {
+        if (_uiState.value.masqueBusy) return
+        _uiState.value = _uiState.value.copy(masqueBusy = true, masqueMessage = "Registering a free WARP account…")
+        viewModelScope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.slipnet.tunnel.masque.Masque.register(context)
+            }
+            val st = _uiState.value
+            _uiState.value = r.fold(
+                onSuccess = { json ->
+                    val fresh = app.slipnet.tunnel.masque.Masque.nodeFromAccount(json)
+                    val node = st.v2rayNode.copy(
+                        protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_MASQUE,
+                        customJson = json,
+                        address = st.v2rayNode.address.ifBlank { fresh.address },
+                        port = if (st.v2rayNode.port in 1..65535) st.v2rayNode.port else 443,
+                        sni = st.v2rayNode.sni.ifBlank { fresh.sni },
+                        mode = st.v2rayNode.mode.ifBlank { fresh.mode }
+                    )
+                    st.copy(
+                        v2rayNode = node, v2rayError = null, masqueBusy = false,
+                        masqueMessage = "✓ WARP config received. Run the scanner to pick the best endpoint.",
+                        name = st.name.ifBlank { "MASQUE WARP" }, nameError = null
+                    )
+                },
+                onFailure = { st.copy(masqueBusy = false, masqueMessage = "✗ ${it.message}") }
+            )
+        }
+    }
+
+    /** Paste a usque config.json (account) from the clipboard. */
+    fun masqueImportAccount(text: String): String? {
+        val t = text.trim()
+        if (!app.slipnet.tunnel.masque.Masque.isAccount(t)) return "Clipboard is not a usque config.json"
+        val st = _uiState.value
+        val fresh = app.slipnet.tunnel.masque.Masque.nodeFromAccount(t)
+        _uiState.value = st.copy(
+            v2rayNode = st.v2rayNode.copy(customJson = t, address = st.v2rayNode.address.ifBlank { fresh.address }),
+            v2rayError = null, masqueMessage = "✓ Config imported"
+        )
+        return null
+    }
+
+    fun masqueScan() {
+        val node = _uiState.value.v2rayNode
+        if (_uiState.value.masqueBusy) return
+        if (!app.slipnet.tunnel.masque.Masque.isAccount(node.customJson)) {
+            _uiState.value = _uiState.value.copy(masqueMessage = "Get a WARP config first")
+            return
+        }
+        _uiState.value = _uiState.value.copy(masqueBusy = true, masqueScanResults = emptyList(), masqueMessage = "Scanning…")
+        viewModelScope.launch {
+            val results = try {
+                app.slipnet.tunnel.masque.Masque.scan(context, node) { msg ->
+                    _uiState.value = _uiState.value.copy(masqueMessage = msg)
+                }
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(masqueBusy = false, masqueMessage = "✗ Scan failed: ${e.message}")
+                return@launch
+            }
+            _uiState.value = _uiState.value.copy(
+                masqueBusy = false,
+                masqueScanResults = results,
+                masqueMessage = if (results.isEmpty()) "✗ No working endpoint found. Try HTTP/2 mode, or scan again."
+                    else "✓ ${results.size} working endpoints. Tap one to use it."
+            )
+        }
+    }
+
+    fun masqueUseEndpoint(r: app.slipnet.tunnel.masque.Masque.ScanResult) {
+        val st = _uiState.value
+        _uiState.value = st.copy(
+            v2rayNode = st.v2rayNode.copy(address = r.ip, port = r.port),
+            masqueMessage = "Using ${r.ip}:${r.port}"
+        )
     }
 
     fun v2rayShareLink(): String? = app.slipnet.tunnel.v2ray.V2rayLinks.toLink(_uiState.value.v2rayNode)

@@ -85,7 +85,9 @@ data class V2rayNode(
     fun toJson(): String = gson.toJson(this)
 
     /** Short label for lists: "VLESS · ws · tls". */
-    fun summary(): String = if (isCustom) "Custom JSON" else buildString {
+    val isMasque: Boolean get() = protocol == PROTOCOL_MASQUE
+
+    fun summary(): String = if (isCustom) "Custom JSON" else if (isMasque) "MASQUE · ${if (mode == "h2") "HTTP/2" else "HTTP/3"}" else buildString {
         append(protocolDisplayName(protocol))
         if (protocol in STREAM_PROTOCOLS) {
             append(" · ").append(network)
@@ -103,6 +105,13 @@ data class V2rayNode(
             } catch (e: Exception) {
                 "Invalid JSON: ${e.message}"
             }
+        }
+        if (isMasque) {
+            if (customJson.isBlank()) return "Get a free WARP config first (or paste a usque config.json)"
+            if (!customJson.contains("private_key")) return "Invalid MASQUE account config"
+            if (address.isBlank()) return "Endpoint IP is required"
+            if (port !in 1..65535) return "Port must be 1–65535"
+            return null
         }
         if (address.isBlank()) return "Server address is required"
         if (port !in 1..65535) return "Port must be 1–65535"
@@ -133,6 +142,7 @@ data class V2rayNode(
         const val PROTOCOL_WIREGUARD = "wireguard"
         const val PROTOCOL_HYSTERIA2 = "hysteria2"
         const val PROTOCOL_CUSTOM = "custom"
+        const val PROTOCOL_MASQUE = "masque"
 
         const val NET_TCP = "tcp"
         const val NET_WS = "ws"
@@ -147,7 +157,7 @@ data class V2rayNode(
 
         val PROTOCOLS = listOf(
             PROTOCOL_VLESS, PROTOCOL_VMESS, PROTOCOL_TROJAN, PROTOCOL_SHADOWSOCKS,
-            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_CUSTOM
+            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_MASQUE, PROTOCOL_CUSTOM
         )
         /** Protocols that ride on Xray streamSettings (transport + TLS/REALITY). */
         val STREAM_PROTOCOLS = setOf(
@@ -178,6 +188,7 @@ data class V2rayNode(
             PROTOCOL_WIREGUARD -> "WireGuard"
             PROTOCOL_HYSTERIA2 -> "Hysteria2"
             PROTOCOL_CUSTOM -> "Custom JSON"
+            PROTOCOL_MASQUE -> "MASQUE (WARP)"
             else -> p
         }
 

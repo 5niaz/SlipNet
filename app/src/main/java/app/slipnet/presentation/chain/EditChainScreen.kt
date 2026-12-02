@@ -1,5 +1,7 @@
 package app.slipnet.presentation.chain
 
+import app.slipnet.domain.model.typeLabel
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -145,7 +147,7 @@ fun EditChainScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = profile?.tunnelType?.displayName ?: "Unknown",
+                                    text = profile?.typeLabel ?: "Unknown",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -216,7 +218,7 @@ fun EditChainScreen(
                                     Column {
                                         Text(profile.name)
                                         Text(
-                                            profile.tunnelType.displayName,
+                                            profile.typeLabel,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

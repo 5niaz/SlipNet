@@ -1,5 +1,7 @@
 package app.slipnet.presentation.main
 
+import app.slipnet.domain.model.typeLabel
+
 import app.slipnet.BuildConfig
 import app.slipnet.domain.model.TunnelType
 import android.app.Activity
@@ -939,6 +941,15 @@ fun MainScreen(
                                 onNavigateToAddProfile("vless")
                             }
                         )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = androidx.compose.material.icons.Icons.Default.Cloud,
+                            title = "MASQUE",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("masque")
+                            }
+                        )
                         if (BuildConfig.INCLUDE_NAIVE) {
                             AddMenuGridItem(
                                 modifier = tileMod,
@@ -1792,7 +1803,7 @@ private fun ChainListItem(
     modifier: Modifier = Modifier
 ) {
     val layerNames = chain.profileIds.mapNotNull { id ->
-        profiles.find { it.id == id }?.let { "${it.name} (${it.tunnelType.displayName})" }
+        profiles.find { it.id == id }?.let { "${it.name} (${it.typeLabel})" }
     }
 
     val borderColor = when {
