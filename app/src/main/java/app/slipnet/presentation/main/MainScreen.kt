@@ -1,6 +1,7 @@
 package app.slipnet.presentation.main
 
 import app.slipnet.domain.model.typeLabel
+import androidx.compose.material.icons.filled.Cloud
 
 import app.slipnet.BuildConfig
 import app.slipnet.domain.model.TunnelType
@@ -943,7 +944,7 @@ fun MainScreen(
                         )
                         AddMenuGridItem(
                             modifier = tileMod,
-                            icon = androidx.compose.material.icons.Icons.Default.Cloud,
+                            icon = Icons.Default.Cloud,
                             title = "MASQUE",
                             onClick = {
                                 showAddMenu = false
