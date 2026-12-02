@@ -307,7 +307,7 @@ class EditProfileViewModel @Inject constructor(
 
     private val profileId: Long? = savedStateHandle.get<Long>("profileId")
     private val initialTypeArg: String? = savedStateHandle.get<String>("tunnelType")
-    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque") TunnelType.VLESS
+    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque" || initialTypeArg == "aether") TunnelType.VLESS
         else initialTypeArg?.let { TunnelType.fromValue(it) } ?: TunnelType.DNSTT
 
     private val _uiState = MutableStateFlow(
@@ -318,7 +318,8 @@ class EditProfileViewModel @Inject constructor(
                 address = app.slipnet.tunnel.masque.Masque.DEFAULT_ENDPOINT, port = 443,
                 sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI,
                 mode = app.slipnet.tunnel.masque.Masque.MODE_H2
-            ) else app.slipnet.tunnel.v2ray.V2rayNode()
+            ) else if (initialTypeArg == "aether") app.slipnet.tunnel.aether.AetherConfig.newNode()
+            else app.slipnet.tunnel.v2ray.V2rayNode()
         )
     )
     val uiState: StateFlow<EditProfileUiState> = _uiState.asStateFlow()
@@ -779,9 +780,39 @@ class EditProfileViewModel @Inject constructor(
         return null
     }
 
+    /** Aether's own endpoint scanner, in the given mode. */
+    fun aetherScan(mode: String) {
+        val node = _uiState.value.v2rayNode
+        if (_uiState.value.masqueBusy) return
+        _uiState.value = _uiState.value.copy(masqueBusy = true, masqueScanResults = emptyList(), masqueMessage = "Starting Aether scan ($mode)…")
+        viewModelScope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.slipnet.tunnel.aether.Aether.scan(context, node, mode) { msg ->
+                    _uiState.value = _uiState.value.copy(masqueMessage = msg)
+                }
+            }
+            _uiState.value = r.fold(
+                onSuccess = { o ->
+                    val ep = o.endpoint
+                    val host = ep?.let { if (it.startsWith("[")) it.substringAfter('[').substringBefore(']') else it.substringBeforeLast(':') }
+                    val port = ep?.substringAfterLast(':')?.toIntOrNull()
+                    _uiState.value.copy(
+                        masqueBusy = false,
+                        masqueScanResults = if (host != null && port != null)
+                            listOf(app.slipnet.tunnel.masque.Masque.ScanResult(host, port, o.millis, null)) else emptyList(),
+                        masqueMessage = "✓ Working gateway ${ep ?: "?"} in ${o.millis / 1000}s" +
+                            (o.exit?.let { "\nExit: $it" } ?: "") + "\nTap it to pin it, or leave the endpoint empty to scan on every connect."
+                    )
+                },
+                onFailure = { _uiState.value.copy(masqueBusy = false, masqueMessage = "✗ ${it.message}") }
+            )
+        }
+    }
+
     fun masqueScan() {
         val node = _uiState.value.v2rayNode
         if (_uiState.value.masqueBusy) return
+        if (node.isAether) { aetherScan(app.slipnet.tunnel.aether.AetherConfig.options(node).scan); return }
         if (!app.slipnet.tunnel.masque.Masque.isAccount(node.customJson)) {
             _uiState.value = _uiState.value.copy(masqueMessage = "Get a WARP config first")
             return

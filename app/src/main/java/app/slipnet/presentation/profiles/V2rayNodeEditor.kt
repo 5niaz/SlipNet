@@ -105,12 +105,23 @@ fun V2rayNodeEditor(
                             if (address.isBlank()) address = app.slipnet.tunnel.masque.Masque.DEFAULT_ENDPOINT
                             if (customJson.isNotBlank() && !customJson.contains("private_key")) customJson = ""
                         }
+                        if (p == V2rayNode.PROTOCOL_AETHER) {
+                            security = V2rayNode.SEC_NONE
+                            if (customJson.isBlank() || !customJson.contains("\"scan\"")) {
+                                customJson = app.slipnet.tunnel.aether.AetherConfig.newNode().customJson
+                                address = ""; port = 0
+                            }
+                        }
                     }
                 }
             )
 
             if (node.isMasque) {
                 MasqueSection(node, masque, ::upd)
+                return@Section
+            }
+            if (node.isAether) {
+                AetherSection(node, masque, ::upd)
                 return@Section
             }
 
@@ -210,7 +221,7 @@ fun V2rayNodeEditor(
             }
         }
 
-        if (!node.isCustom && !node.isMasque && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+        if (!node.isCustom && !node.isMasque && !node.isAether && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
             Section("Security") {
                 if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
                     Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
@@ -254,7 +265,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (node.isMasque) "Test MASQUE connection" else "Test config with Xray core")
+            Text(if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -407,6 +418,72 @@ private fun MasqueSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> U
             Row(Modifier.padding(10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("${r.ip}:${r.port}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
                 Text("${r.rttMs} ms · ${r.verifiedMs ?: "-"} ms", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AetherSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val cfg = app.slipnet.tunnel.aether.AetherConfig
+    val o = cfg.options(node)
+    fun set(f: app.slipnet.tunnel.aether.AetherConfig.Options.() -> Unit) {
+        val n = o.copy().apply(f)
+        upd { customJson = cfg.withOptions(this, n).customJson }
+    }
+    Hint("Aether core ${app.slipnet.tunnel.aether.Aether.VERSION} (CluvexStudio, AGPL-3.0). It registers its own WARP identity on first connect and scans for a working Cloudflare edge with a real data check. Not affiliated with the Aether project.")
+    Dropdown("Protocol", o.protocol, cfg.PROTOCOLS, {
+        when (it) { "wg" -> "WireGuard (UDP)"; "gool" -> "gool: WireGuard inside MASQUE (other exit IP)"; "mim" -> "MASQUE inside MASQUE (experimental)"; else -> "MASQUE (default)" }
+    }) { v -> set { protocol = v } }
+    if (o.protocol != "wg") {
+        Dropdown("Transport", if (o.h2) "h2" else "h3", listOf("h3", "h2"), {
+            if (it == "h2") "HTTP/2 (TCP 443, when UDP is blocked)" else "HTTP/3 (QUIC, default)"
+        }) { v -> set { h2 = v == "h2" } }
+    }
+    Dropdown("Scan mode", o.scan, cfg.SCAN_MODES, {
+        when (it) {
+            "turbo" -> "turbo: first edge that works"
+            "thorough" -> "thorough: whole ranges, when everything looks blocked"
+            "verified" -> "verified: only edges measured to answer"
+            "ironclad" -> "ironclad: real tunnel + HTTP request per candidate"
+            else -> "balanced: a few, keep the fastest (default)"
+        }
+    }) { v -> set { scan = v } }
+    Dropdown("Obfuscation (noize)", o.noize, listOf("") + cfg.NOIZE, {
+        if (it.isBlank()) "default (firewall for MASQUE, balanced for WG)" else it
+    }) { v -> set { noize = v } }
+    Dropdown("IP version", o.ip, cfg.IPS, { when (it) { "6" -> "IPv6"; "dual" -> "IPv4 + IPv6"; else -> "IPv4 (default)" } }) { v -> set { ip = v } }
+    if (o.protocol != "wg") {
+        Dropdown("MASQUE SNI", o.sni, listOf("") + cfg.SNIS, { it.ifBlank { "default (www.cloudflare.com)" } }) { v -> set { sni = v } }
+        Field("Custom SNI", o.sni, "www.cloudflare.com") { v -> set { sni = v.trim() } }
+        SwitchRow("Fragment ClientHello", "Splits TLS on HTTP/2 and on WARP API calls (helps in Iran)", o.fragment) { v -> set { fragment = v } }
+        SwitchRow("QUIC v2 opener", "Opens HTTP/3 where QUIC v1 is blocked", o.quicV2) { v -> set { quicV2 = v } }
+    }
+    SwitchRow("Quick reconnect", "Reuse the last working edge instead of scanning every time", o.quickReconnect) { v -> set { quickReconnect = v } }
+    Field("Exit country filter (optional)", o.exitLoc, "!IR  or  DE,NL") { v -> set { exitLoc = v.trim() } }
+    Field("DNS inside tunnel (optional)", o.dns, "1.1.1.1,1.0.0.1") { v -> set { dns = v.trim() } }
+    Field("Fixed endpoint (optional)", node.address, "empty = scan") { v -> upd { address = v.trim() } }
+    Field("Endpoint port", if (node.port > 0) node.port.toString() else "", "443", number = true) { v -> upd { port = v.filter(Char::isDigit).take(5).toIntOrNull() ?: 0 } }
+
+    OutlinedButton(onClick = ui.onScan, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (ui.busy) "Scanning…" else "Scan with Aether (${o.scan})")
+    }
+    if (ui.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    ui.message?.let { Hint(it) }
+    Hint("Disconnect the VPN before scanning, so results reflect your real network.")
+    ui.results.forEach { r ->
+        val selected = r.ip == node.address && r.port == node.port
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { ui.onUse(r) },
+            colors = CardDefaults.cardColors(
+                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Row(Modifier.padding(10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${r.ip}:${r.port}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
+                Text(if (selected) "pinned" else "tap to pin", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

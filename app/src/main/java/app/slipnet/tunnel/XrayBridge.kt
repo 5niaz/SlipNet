@@ -86,6 +86,7 @@ open class XrayCore(private val instanceName: String) {
             return Result.failure(RuntimeException("Xray core not found in this build ($bin)"))
         }
         node.validate()?.let { return Result.failure(IllegalArgumentException(it)) }
+        if (node.isAether) return startAether(context, node, listenPort, listenHost, upstream)
         if (!waitForPortAvailable(listenPort)) {
             return Result.failure(RuntimeException("Port $listenPort is in use"))
         }
@@ -180,11 +181,41 @@ open class XrayCore(private val instanceName: String) {
         }
     }
 
+    private var aether: app.slipnet.tunnel.aether.Aether.Instance? = null
+
+    private fun startAether(
+        context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
+        upstream: XrayConfigBuilder.Upstream?
+    ): Result<Unit> {
+        if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
+        val inst = app.slipnet.tunnel.aether.Aether.Instance(instanceName)
+        aether = inst
+        val r = inst.start(context, node, if (listenHost == "0.0.0.0") "0.0.0.0" else listenHost, listenPort, upstream) { line ->
+            if (debugLogging) Log.d(TAG, line)
+            recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
+            if (line.startsWith("[-]")) lastError = line.removePrefix("[-]").trim().take(300)
+        }
+        if (r.isFailure) { aether = null; lastError = r.exceptionOrNull()?.message; return r }
+        Log.i(TAG, "Aether ready via ${inst.selected ?: "?"} exit ${inst.exitInfo ?: "?"}")
+        isReady = true
+        return Result.success(Unit)
+    }
+
     /** Validate a node with `xray run -test`. Returns null when OK, else the error text. */
     fun testConfig(context: Context, node: V2rayNode): String? {
+        node.validate()?.let { return it }
+        if (node.isAether) {
+            val inst = app.slipnet.tunnel.aether.Aether.Instance("test-$instanceName")
+            val lp = java.net.ServerSocket(0).use { it.localPort }
+            val r = inst.start(context, node, "127.0.0.1", lp, null)
+            return try {
+                if (r.isFailure) r.exceptionOrNull()?.message ?: "Aether did not start"
+                else if (app.slipnet.tunnel.masque.Masque.socksHttp("127.0.0.1", lp, 12000)) null
+                else "Tunnel up but no traffic"
+            } finally { inst.stop() }
+        }
         val bin = binaryPath(context)
         if (!File(bin).exists()) return "Xray core not found in this build"
-        node.validate()?.let { return it }
         if (node.isMasque) {
             return if (app.slipnet.tunnel.masque.Masque.verify(context, node, node.address.trim(), node.port) != null) null
             else "No MASQUE connection through ${node.address}:${node.port} (${if (node.mode == "h2") "HTTP/2" else "HTTP/3"})"
@@ -212,6 +243,7 @@ open class XrayCore(private val instanceName: String) {
             node.security == V2rayNode.SEC_TLS && node.protocol != V2rayNode.PROTOCOL_HYSTERIA2
 
     fun stop() {
+        aether?.stop(); aether = null
         process?.let { p ->
             try {
                 p.destroy()
@@ -225,7 +257,7 @@ open class XrayCore(private val instanceName: String) {
         isReady = false
     }
 
-    fun isRunning(): Boolean = process?.isAlive == true
+    fun isRunning(): Boolean = process?.isAlive == true || aether?.isAlive() == true
 
     fun isClientHealthy(): Boolean = isRunning() && isReady
 

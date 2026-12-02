@@ -15,7 +15,7 @@ object V2rayLinks {
     val SCHEMES = listOf(
         "vmess://", "vless://", "trojan://", "ss://", "socks://", "socks5://",
         "hysteria2://", "hy2://", "wireguard://", "wg://"
-    )
+    , "aether://", "masque://")
 
     fun isShareLink(s: String): Boolean {
         val t = s.trim()
@@ -45,6 +45,8 @@ object V2rayLinks {
                 l.startsWith("socks://", true) || l.startsWith("socks5://", true) -> parseSocks(l)
                 l.startsWith("hysteria2://", true) || l.startsWith("hy2://", true) -> parseHy2(l)
                 l.startsWith("wireguard://", true) || l.startsWith("wg://", true) -> parseWg(l)
+                l.startsWith("aether://", true) -> app.slipnet.tunnel.aether.AetherConfig.parseLink(l)
+                l.startsWith("masque://", true) -> parseMasque(l)
                 else -> null
             }
         } catch (_: Exception) {
@@ -261,6 +263,36 @@ object V2rayLinks {
         )
     }
 
+    /** Cloudflare's MASQUE endpoint key (the same for every WARP account). */
+    const val CF_MASQUE_PUB = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIaU7MToJm9NKp8YfGxR6r+/h4mcG7SxI8tsW8OR1A5tv/zCzVbCRRh2t87/kxnP6lAy0lkr7qYwu+ox+k3dr6w=="
+
+    /**
+     * masque:// links as V2Box / MahsaNG / the Masque-Generator write them:
+     * masque://<private key>@host:port?publickey=..&alpn|transport=h2&sni=..&address=v4/32,v6/128#name
+     */
+    private fun parseMasque(l: String): V2rayNode? {
+        val p = split(l)
+        val priv = p.user.replace(Regex("-----(BEGIN|END)[^-]*-----|\\s"), "")
+        if (priv.isBlank()) return null
+        val addrs = (p.q["address"] ?: p.q["ip"] ?: "172.16.0.2/32").split(',').map { it.trim() }.filter { it.isNotBlank() }
+        val v4 = addrs.firstOrNull { !it.contains(':') }?.substringBefore('/') ?: "172.16.0.2"
+        val v6 = addrs.firstOrNull { it.contains(':') }?.substringBefore('/') ?: ""
+        val acc = JsonObject().apply {
+            addProperty("private_key", priv)
+            addProperty("endpoint_pub_key", (p.q["publickey"] ?: p.q["publicKey"]).orEmpty().ifBlank { CF_MASQUE_PUB })
+            addProperty("ipv4", v4); addProperty("ipv6", v6)
+        }
+        val mode = (p.q["transport"] ?: p.q["alpn"] ?: (if (p.q["h2"] == "1") "h2" else "h2")).lowercase()
+        return V2rayNode(
+            remark = p.remark.ifBlank { "MASQUE WARP" }, protocol = V2rayNode.PROTOCOL_MASQUE,
+            address = p.host, port = if (p.port > 0) p.port else 443,
+            mode = if (mode.contains("h3")) "h3" else "h2",
+            sni = p.q["sni"].orEmpty().ifBlank { "consumer-masque.cloudflareclient.com" },
+            fragmentEnabled = p.q["fragment"] == "1" || !p.q["wnoise"].isNullOrBlank(),
+            customJson = acc.toString()
+        )
+    }
+
     // ---- export --------------------------------------------------------
 
     fun toLink(n: V2rayNode): String? {
@@ -324,6 +356,17 @@ object V2rayLinks {
                 if (n.pinnedCertSha256.isNotBlank()) q += "pinSHA256=${enc(n.pinnedCertSha256)}"
                 if (n.hyObfsPassword.isNotBlank()) { q += "obfs=salamander"; q += "obfs-password=${enc(n.hyObfsPassword)}" }
                 "hysteria2://${enc(n.id)}@$hostPart" + (if (q.isEmpty()) "" else "?" + q.joinToString("&")) + tag
+            }
+            V2rayNode.PROTOCOL_AETHER -> app.slipnet.tunnel.aether.AetherConfig.toLink(n)
+            V2rayNode.PROTOCOL_MASQUE -> {
+                val acc = try { com.google.gson.JsonParser.parseString(n.customJson).asJsonObject } catch (_: Exception) { return null }
+                fun f(k: String) = acc.get(k)?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                val strip = { v: String -> v.replace(Regex("-----(BEGIN|END)[^-]*-----|\\s"), "") }
+                val addr = listOfNotNull(f("ipv4").takeIf { it.isNotBlank() }?.let { if (it.contains('/')) it else "$it/32" },
+                    f("ipv6").takeIf { it.isNotBlank() }?.let { if (it.contains('/')) it else "$it/128" }).joinToString(",")
+                val q = listOf("publickey" to strip(f("endpoint_pub_key")), "security" to "tls", "alpn" to n.mode.ifBlank { "h2" },
+                    "type" to "masque", "sni" to n.sni, "address" to addr) + (if (n.fragmentEnabled) listOf("fragment" to "1") else emptyList())
+                "masque://${enc(strip(f("private_key")))}@$hostPart?" + q.joinToString("&") { "${it.first}=${enc(it.second)}" } + tag
             }
             V2rayNode.PROTOCOL_WIREGUARD -> {
                 val q = mutableListOf("publickey=${enc(n.wgPeerPublicKey)}", "address=${enc(n.wgLocalAddress)}", "mtu=${n.wgMtu}")

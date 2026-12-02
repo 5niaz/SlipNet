@@ -522,6 +522,22 @@ fun MainScreen(
                                 )
                             }
                             DropdownMenuItem(
+                                text = { Text("Export all as v2ray links") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.exportAllV2rayLinks(asSubscription = false)
+                                },
+                                enabled = uiState.profiles.isNotEmpty()
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export all as subscription (base64)") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.exportAllV2rayLinks(asSubscription = true)
+                                },
+                                enabled = uiState.profiles.isNotEmpty()
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Export All Profiles") },
                                 onClick = {
                                     showOverflowMenu = false
@@ -803,6 +819,10 @@ fun MainScreen(
                                             exportLockMode = "qr"
                                         },
                                         onPinClick = { viewModel.togglePinProfile(profile) },
+                                        canShareLink = viewModel.canShareAsLink(profile),
+                                        onShareLinkClick = { viewModel.exportV2rayLink(profile) },
+                                        onShareLinkQrClick = { viewModel.showV2rayQr(profile) },
+                                        onFullConfigClick = { viewModel.exportV2rayFullConfig(profile) },
                                         onPingClick = { viewModel.pingSingleProfile(profile) },
                                         isPingRunning = uiState.isPingRunning,
                                         modifier = Modifier
@@ -949,6 +969,15 @@ fun MainScreen(
                             onClick = {
                                 showAddMenu = false
                                 onNavigateToAddProfile("masque")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Shield,
+                            title = "Aether",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("aether")
                             }
                         )
                         if (BuildConfig.INCLUDE_NAIVE) {

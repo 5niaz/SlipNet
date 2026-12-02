@@ -5,6 +5,23 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-16 — v2rayNG-style sharing + Aether core
+
+**فارسی**
+- **اشتراک‌گذاری مثل v2rayNG**: در منوی هر پروفایل V2Ray / MASQUE / Aether این گزینه‌ها اضافه شد: «Share link (v2ray)» (لینک استاندارد `vless://` و `vmess://` و `trojan://` و `ss://` و `hysteria2://` و `wireguard://` و `masque://` و `aether://` برای کپی یا اشتراک)، «QR code (v2ray link)» و «Export full config (JSON)» (کانفیگ کامل Xray). در منوی اصلی هم «Export all as v2ray links» و «Export all as subscription (base64)» اضافه شد. خروجی Nilmah net (`slipnet://`) هم هنوز هست.
+- لینک‌های `masque://` (فرمت V2Box / MahsaNG / Masque-Generator) و `aether://` حالا import می‌شوند (پیست، QR، ساب).
+- **پروتکل جدید Aether** با هسته [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether) v2.4.0 (آخرین نسخه، مجوز AGPL-3.0)، بدون تغییر و برای arm64، armv7 و x86_64:
+  - حالت‌ها: MASQUE (H3 / H2)، WireGuard، gool (WireGuard داخل MASQUE، با IP خروجی دیگر)، MASQUE-in-MASQUE (آزمایشی).
+  - اسکنر خود Aether با بررسی واقعی داده: turbo، balanced، thorough، verified، ironclad. دکمه «Scan with Aether» گیت‌وی سالم و کشور خروجی را نشان می‌دهد و می‌شود آن را پین کرد.
+  - مبهم‌سازی noize (firewall، light، balanced، gfw، aggressive)، fragment برای ClientHello، QUIC v2 opener، SNI دلخواه، فیلتر کشور خروجی (مثلاً `!IR`)، quick reconnect، IPv4/IPv6.
+  - هویت WARP را خود هسته می‌سازد و نگه می‌دارد. در زنجیره در هر لایه کار می‌کند (`--upstream`).
+- «Aether» علامت تجاری CluvexStudio است و این برنامه وابسته به آن پروژه نیست.
+
+**English**
+- v2rayNG-style sharing: per-profile standard share link, QR of the link, and full Xray JSON export. Export-all as plain links or a base64 subscription. Import of `masque://` and `aether://` links.
+- New Aether protocol: bundled CluvexStudio/Aether v2.4.0 (AGPL-3.0, unmodified) with MASQUE H3/H2, WireGuard, gool, MASQUE-in-MASQUE (experimental). Built-in data-validated scanner (turbo/balanced/thorough/verified/ironclad), noize profiles, fragment, QUIC v2 opener, SNI, exit-country filter, quick reconnect. Works in any chain layer via `--upstream`.
+- Tested in the build sandbox (Linux build of the same release): MASQUE H3, MASQUE H2 + fragment, WireGuard, gool and MASQUE through a SOCKS upstream all gave `warp=on`. MASQUE-in-MASQUE did not connect there. Not tested on a phone. The Android binary needs Android 10+.
+
 ## v2.5.6-bridge-scanner-15 — MASQUE engine on the Masque-Generator method
 
 **فارسی**

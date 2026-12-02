@@ -150,6 +150,22 @@ jobs:
           cp /tmp/uq-x/usque app/src/main/jniLibs/x86_64/libusque.so
           ls -la app/src/main/jniLibs/*/libusque.so
 
+      - name: Fetch Aether core (CluvexStudio/Aether v2.4.0, AGPL-3.0)
+        run: |
+          A=https://github.com/CluvexStudio/Aether/releases/download/v2.4.0
+          mkdir -p app/src/main/assets/licenses/aether
+          for pair in arm64:arm64-v8a armv7:armeabi-v7a x86_64:x86_64; do
+            src=${pair%%:*}; abi=${pair##*:}
+            curl -fsSL -o /tmp/ae-$src.tgz $A/aether-android-$src.tar.gz
+            curl -fsSL -o /tmp/ae-$src.tgz.sha256 $A/aether-android-$src.tar.gz.sha256
+            (cd /tmp && echo "$(cut -d' ' -f1 ae-$src.tgz.sha256)  ae-$src.tgz" | sha256sum -c -)
+            mkdir -p /tmp/ae-$src app/src/main/jniLibs/$abi
+            tar xzf /tmp/ae-$src.tgz -C /tmp/ae-$src
+            cp /tmp/ae-$src/aether app/src/main/jniLibs/$abi/libaether.so
+          done
+          cp /tmp/ae-arm64/LICENSES/aether-LICENSE.txt /tmp/ae-arm64/LICENSES/THIRD-PARTY-NOTICES.txt app/src/main/assets/licenses/aether/
+          ls -la app/src/main/jniLibs/*/libaether.so
+
       - name: Build Full Release APK
         run: ./gradlew assembleFullRelease --no-daemon --stacktrace
 
@@ -187,6 +203,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method, Xray native masque; usque MIT as registration fallback), chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0), chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

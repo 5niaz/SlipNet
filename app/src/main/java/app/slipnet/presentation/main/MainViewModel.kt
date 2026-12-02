@@ -1,5 +1,6 @@
 package app.slipnet.presentation.main
 
+import app.slipnet.tunnel.v2ray.toV2rayNode
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.slipnet.data.export.ConfigExporter
@@ -566,6 +567,51 @@ class MainViewModel @Inject constructor(
             profile, password, expirationDate, allowSharing, boundDeviceId, hideResolvers
         )
         _uiState.value = _uiState.value.copy(exportedJson = json)
+    }
+
+    // ── v2rayNG-style sharing: standard share links, QR, full Xray JSON, subscription ──
+
+    private fun v2rayLinkOf(profile: ServerProfile): String? =
+        if (profile.tunnelType == app.slipnet.domain.model.TunnelType.VLESS && !profile.isLocked)
+            app.slipnet.tunnel.v2ray.V2rayLinks.toLink(profile.toV2rayNodeSafe()) else null
+
+    private fun ServerProfile.toV2rayNodeSafe(): app.slipnet.tunnel.v2ray.V2rayNode =
+        toV2rayNode().copy(remark = name)
+
+    fun canShareAsLink(profile: ServerProfile): Boolean = v2rayLinkOf(profile) != null
+
+    fun exportV2rayLink(profile: ServerProfile) {
+        val link = v2rayLinkOf(profile)
+        _uiState.value = if (link == null) _uiState.value.copy(error = "This profile has no standard share link")
+            else _uiState.value.copy(exportedJson = link)
+    }
+
+    fun showV2rayQr(profile: ServerProfile) {
+        val link = v2rayLinkOf(profile)
+        _uiState.value = if (link == null) _uiState.value.copy(error = "This profile has no standard share link")
+            else _uiState.value.copy(qrCodeData = QrCodeData(profile.name, link))
+    }
+
+    fun exportV2rayFullConfig(profile: ServerProfile) {
+        if (profile.tunnelType != app.slipnet.domain.model.TunnelType.VLESS || profile.isLocked) {
+            _uiState.value = _uiState.value.copy(error = "Full config is only for V2Ray profiles"); return
+        }
+        val node = profile.toV2rayNodeSafe()
+        if (node.isAether) { _uiState.value = _uiState.value.copy(error = "Aether profiles have no Xray JSON; share the link"); return }
+        val json = try {
+            app.slipnet.tunnel.v2ray.XrayConfigBuilder.build(node, "127.0.0.1", 10808, logLevel = "warning")
+        } catch (e: Exception) { _uiState.value = _uiState.value.copy(error = "Export failed: ${e.message}"); return }
+        _uiState.value = _uiState.value.copy(exportedJson = json)
+    }
+
+    /** All V2Ray-type profiles as share links, one per line (or base64 subscription). */
+    fun exportAllV2rayLinks(asSubscription: Boolean) {
+        val links = _uiState.value.profiles.mapNotNull { v2rayLinkOf(it) }
+        if (links.isEmpty()) { _uiState.value = _uiState.value.copy(error = "No V2Ray / MASQUE / Aether profiles to share"); return }
+        val text = links.joinToString("\n")
+        _uiState.value = _uiState.value.copy(
+            exportedJson = if (asSubscription) app.slipnet.tunnel.v2ray.B64.encode(text.toByteArray(Charsets.UTF_8)) else text
+        )
     }
 
     fun exportAllProfiles() {

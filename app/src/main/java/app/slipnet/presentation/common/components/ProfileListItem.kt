@@ -65,6 +65,10 @@ fun ProfileListItem(
     onExportClick: () -> Unit,
     onShareQrClick: () -> Unit,
     onPinClick: () -> Unit,
+    canShareLink: Boolean = false,
+    onShareLinkClick: () -> Unit = {},
+    onShareLinkQrClick: () -> Unit = {},
+    onFullConfigClick: () -> Unit = {},
     onPingClick: () -> Unit,
     isPingRunning: Boolean = false,
     modifier: Modifier = Modifier
@@ -364,9 +368,26 @@ fun ProfileListItem(
                                 )
                             }
                         )
+                        if (canShareLink) {
+                            DropdownMenuItem(
+                                text = { Text("Share link (v2ray)") },
+                                onClick = { showExportMenu = false; onShareLinkClick() },
+                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("QR code (v2ray link)") },
+                                onClick = { showExportMenu = false; onShareLinkQrClick() },
+                                leadingIcon = { Icon(Icons.Default.QrCode2, contentDescription = null) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export full config (JSON)") },
+                                onClick = { showExportMenu = false; onFullConfigClick() },
+                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
+                            )
+                        }
                         if (!profile.isLocked || profile.allowSharing) {
                             DropdownMenuItem(
-                                text = { Text("Export") },
+                                text = { Text(if (canShareLink) "Export (Nilmah net)" else "Export") },
                                 onClick = {
                                     showExportMenu = false
                                     onExportClick()
@@ -376,7 +397,7 @@ fun ProfileListItem(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Share QR Code") },
+                                text = { Text(if (canShareLink) "QR Code (Nilmah net)" else "Share QR Code") },
                                 onClick = {
                                     showExportMenu = false
                                     onShareQrClick()
