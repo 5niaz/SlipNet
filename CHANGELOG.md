@@ -5,6 +5,24 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-15 — MASQUE engine on the Masque-Generator method
+
+**فارسی**
+- موتور ساخت کانفیگ MASQUE حالا بر اساس روش [Masque-Generator](https://github.com/DarknessShade/Masque-Generator) (مجوز MIT) است.
+- **گرفتن کلید WARP از استخر API**: چهار API به نوبت امتحان می‌شوند؛ اگر یکی خطا یا محدودیت 1015 داد، بعدی امتحان می‌شود. اگر همه خطا دادند، ثبت‌نام مستقیم با usque انجام می‌شود. Paste کردن JSON کلید هم ممکن است.
+- **اجرا با خروجی بومی masque در هسته Xray** (نه usque): کلیدها در `masqueSettings.warp`، TLS با **SNI masking** (پیش‌فرض `tgju.org`، به‌علاوه لیست SNIهای سایت)، انتقال **[H2] TCP+TLS1.2** (پیش‌فرض) یا **[H3] QUIC**.
+- **Fragment masking**: در H2، fragment روی ClientHello؛ در H3، بسته‌های noise (همان تنظیمات سایت).
+- Endpointهای آماده: 162.159.198.2، 162.159.199.2، IPv6 رسمی، و masque1/2.bestcf.eu.cc. پورت‌ها: 443، 8095، 8443، 4443، 1701، 4500، 500.
+- اسکنر حالا هر endpoint را با خود هسته Xray و همان SNI و تنظیمات تست می‌کند.
+- MASQUE حالا در **هر لایه زنجیره** قابل استفاده است (از طریق dialerProxy)، هم H2 هم H3.
+
+**English**
+- MASQUE config engine now follows the Masque-Generator method (MIT): WARP key from a rotating API pool (next API on error / 1015), usque direct registration as fallback.
+- Runs on Xray's native `masque` outbound with SNI masking (default `tgju.org`), H2 (TCP+TLS1.2, default) or H3 (QUIC), fragment (H2) / noise (H3) masking.
+- Endpoint presets and generator ports; scanner verifies through Xray with the chosen SNI.
+- MASQUE can now be any chain layer.
+- Tested in the build sandbox: H2 + tgju.org, H3 + noise on port 4500, and H2 + fragment through a SOCKS chain all reached WARP (`warp=on`). Not tested on a phone.
+
 ## v2.5.6-bridge-scanner-14 — MASQUE (WARP) + config fetch + endpoint scanner
 
 **فارسی**

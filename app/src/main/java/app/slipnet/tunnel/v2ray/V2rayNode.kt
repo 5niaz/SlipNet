@@ -364,6 +364,71 @@ object XrayConfigBuilder {
         routing.add("rules", newRules)
     }
 
+    /**
+     * Native Xray MASQUE (WARP) outbound, the same shape the Masque-Generator
+     * (github.com/DarknessShade/Masque-Generator, MIT) writes for Xray clients:
+     * WARP keys in streamSettings.masqueSettings.warp, TLS SNI masking, ALPN
+     * h2 (TCP) / h3 (QUIC), optional finalmask fragment (h2) / noise (h3).
+     */
+    fun buildMasqueOutbound(node: V2rayNode, addr: String): JsonObject {
+        val acc = JsonParser.parseString(node.customJson).asJsonObject
+        fun str(k: String) = acc.get(k)?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        val priv = str("private_key").replace(Regex("-----(BEGIN|END)[^-]*-----|\\s"), "")
+        val pub = str("endpoint_pub_key").replace(Regex("-----(BEGIN|END)[^-]*-----|\\s"), "")
+        val v4 = str("ipv4"); val v6 = str("ipv6")
+        val alpn = if (node.mode == "h3") "h3" else "h2"
+        return JsonObject().apply {
+            addProperty("tag", "proxy")
+            addProperty("protocol", "masque")
+            add("settings", JsonObject().apply {
+                addProperty("address", addr)
+                addProperty("port", node.port)
+                add("remoteDNS", JsonArray().apply { add("1.1.1.1"); add("8.8.8.8") })
+            })
+            add("streamSettings", JsonObject().apply {
+                addProperty("method", "masque")
+                add("masqueSettings", JsonObject().apply {
+                    add("warp", JsonObject().apply {
+                        addProperty("privateKey", priv)
+                        addProperty("publicKey", pub)
+                        add("address", JsonArray().apply {
+                            if (v4.isNotBlank()) add(if (v4.contains('/')) v4 else "$v4/32")
+                            if (v6.isNotBlank()) add(if (v6.contains('/')) v6 else "$v6/128")
+                        })
+                    })
+                })
+                addProperty("security", "tls")
+                add("tlsSettings", JsonObject().apply {
+                    addProperty("serverName", node.sni.ifBlank { "consumer-masque.cloudflareclient.com" })
+                    add("alpn", JsonArray().apply { add(alpn) })
+                })
+                if (node.fragmentEnabled) {
+                    add("finalmask", JsonObject().apply {
+                        if (alpn == "h2") add("tcp", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("type", "fragment")
+                                add("settings", JsonObject().apply {
+                                    addProperty("packets", "tlshello")
+                                    add("lengths", JsonArray().apply { add(node.fragmentLength.ifBlank { "100-200" }) })
+                                    add("delays", JsonArray().apply { add(node.fragmentInterval.ifBlank { "10-20" }) })
+                                })
+                            })
+                        }) else add("udp", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("type", "noise")
+                                add("settings", JsonObject().apply {
+                                    addProperty("reset", "10-30")
+                                    addProperty("type", "exp")
+                                    addProperty("packet", "<b 0d0a0d0a><t><r 24>")
+                                })
+                            })
+                        })
+                    })
+                }
+            })
+        }
+    }
+
     /** Xray 26 rejects "allowInsecure"; drop it from pasted configs. */
     private fun stripRemovedTlsOptions(root: JsonObject) {
         val outs = root.getAsJsonArray("outbounds") ?: return
@@ -391,6 +456,7 @@ object XrayConfigBuilder {
     }
 
     fun buildOutbound(node: V2rayNode, resolvedAddress: String? = null, portOverride: Int? = null): JsonObject {
+        if (node.isMasque) return buildMasqueOutbound(node, resolvedAddress?.takeIf { it.isNotBlank() } ?: node.address.trim())
         val addr = resolvedAddress?.takeIf { it.isNotBlank() } ?: node.address.trim()
         val dialPort = portOverride ?: node.port
         // Hostname the user typed: default SNI / Host when we dial a pre-resolved IP.

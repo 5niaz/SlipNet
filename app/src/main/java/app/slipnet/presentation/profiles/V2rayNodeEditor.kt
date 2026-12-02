@@ -101,8 +101,8 @@ fun V2rayNodeEditor(
                         if (p == V2rayNode.PROTOCOL_MASQUE) {
                             security = V2rayNode.SEC_NONE
                             if (sni.isBlank()) sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI
-                            if (mode != "h2") mode = "h3"
-                            if (address.isBlank()) address = "162.159.198.1"
+                            if (mode != "h3") mode = "h2"
+                            if (address.isBlank()) address = app.slipnet.tunnel.masque.Masque.DEFAULT_ENDPOINT
                             if (customJson.isNotBlank() && !customJson.contains("private_key")) customJson = ""
                         }
                     }
@@ -355,30 +355,37 @@ private fun MasqueSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> U
     val hasAccount = node.customJson.contains("private_key")
 
     Hint(
-        if (hasAccount) "WARP account: ready" else "No WARP account yet. Get a free one from Cloudflare, or paste a usque config.json."
+        if (hasAccount) "WARP key: ready" else "No WARP key yet. Get one from the key API pool, or paste the key JSON."
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         androidx.compose.material3.Button(onClick = ui.onRegister, enabled = !ui.busy, modifier = Modifier.weight(1f)) {
-            Text(if (hasAccount) "New WARP config" else "Get WARP config")
+            Text(if (hasAccount) "New WARP key" else "Get WARP key")
         }
         OutlinedButton(onClick = {
             val t = clipboard.getText()?.text.orEmpty()
             pasteMsg = if (t.isBlank()) "Clipboard is empty" else (ui.onImportAccount(t) ?: "Imported")
         }, enabled = !ui.busy, modifier = Modifier.weight(1f)) {
-            Text("Paste config")
+            Text("Paste key JSON")
         }
     }
     pasteMsg?.let { Hint(it) }
 
-    Field("Endpoint IP", node.address, "162.159.198.1") { v -> upd { address = v.trim() } }
+    Dropdown("Endpoint preset", node.address, app.slipnet.tunnel.masque.Masque.ENDPOINTS) { v -> upd { address = v } }
+    Field("Endpoint", node.address, "162.159.198.2") { v -> upd { address = v.trim() } }
     Dropdown("Port", node.port.toString(), app.slipnet.tunnel.masque.Masque.PORTS.map { it.toString() }) { v ->
         upd { port = v.toInt() }
     }
     Field("Custom port", node.port.toString(), "443", number = true) { v -> upd { port = v.filter(Char::isDigit).take(5).toIntOrNull() ?: 0 } }
-    Dropdown("Transport", node.mode.ifBlank { "h3" }, listOf("h3", "h2"), {
-        if (it == "h2") "HTTP/2 (TCP + TLS)" else "HTTP/3 (QUIC, UDP)"
+    Dropdown("Transport", node.mode.ifBlank { "h2" }, listOf("h2", "h3"), {
+        if (it == "h3") "[H3] QUIC + TLS1.3 (needs UDP)" else "[H2] TCP + TLS1.2 (default)"
     }) { v -> upd { mode = v } }
-    Field("SNI", node.sni, app.slipnet.tunnel.masque.Masque.DEFAULT_SNI) { v -> upd { sni = v.trim() } }
+    Dropdown("SNI masking", node.sni, app.slipnet.tunnel.masque.Masque.SNIS) { v -> upd { sni = v } }
+    Field("Custom SNI", node.sni, app.slipnet.tunnel.masque.Masque.DEFAULT_SNI) { v -> upd { sni = v.trim() } }
+    SwitchRow(
+        "Fragment masking",
+        if (node.mode == "h3") "QUIC noise packets. Turn off if requests fail" else "Split the TLS ClientHello. Turn off if requests fail",
+        node.fragmentEnabled
+    ) { v -> upd { fragmentEnabled = v } }
 
     OutlinedButton(onClick = ui.onScan, enabled = !ui.busy && hasAccount, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))

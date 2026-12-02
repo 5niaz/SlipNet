@@ -187,6 +187,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP via usque, MIT), chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method, Xray native masque; usque MIT as registration fallback), chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

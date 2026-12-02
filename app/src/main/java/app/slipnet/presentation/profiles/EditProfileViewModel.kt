@@ -315,9 +315,9 @@ class EditProfileViewModel @Inject constructor(
             profileId = profileId, tunnelType = initialTunnelType,
             v2rayNode = if (initialTypeArg == "masque") app.slipnet.tunnel.v2ray.V2rayNode(
                 protocol = app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_MASQUE,
-                address = "162.159.198.1", port = 443,
+                address = app.slipnet.tunnel.masque.Masque.DEFAULT_ENDPOINT, port = 443,
                 sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI,
-                mode = app.slipnet.tunnel.masque.Masque.MODE_H3
+                mode = app.slipnet.tunnel.masque.Masque.MODE_H2
             ) else app.slipnet.tunnel.v2ray.V2rayNode()
         )
     )
@@ -739,7 +739,9 @@ class EditProfileViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(masqueBusy = true, masqueMessage = "Registering a free WARP account…")
         viewModelScope.launch {
             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                app.slipnet.tunnel.masque.Masque.register(context)
+                app.slipnet.tunnel.masque.Masque.register(context) { msg ->
+                    _uiState.value = _uiState.value.copy(masqueMessage = msg)
+                }
             }
             val st = _uiState.value
             _uiState.value = r.fold(
@@ -771,7 +773,7 @@ class EditProfileViewModel @Inject constructor(
         val st = _uiState.value
         val fresh = app.slipnet.tunnel.masque.Masque.nodeFromAccount(t)
         _uiState.value = st.copy(
-            v2rayNode = st.v2rayNode.copy(customJson = t, address = st.v2rayNode.address.ifBlank { fresh.address }),
+            v2rayNode = st.v2rayNode.copy(customJson = fresh.customJson, address = st.v2rayNode.address.ifBlank { fresh.address }),
             v2rayError = null, masqueMessage = "✓ Config imported"
         )
         return null
@@ -797,7 +799,7 @@ class EditProfileViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(
                 masqueBusy = false,
                 masqueScanResults = results,
-                masqueMessage = if (results.isEmpty()) "✗ No working endpoint found. Try HTTP/2 mode, or scan again."
+                masqueMessage = if (results.isEmpty()) "✗ No working endpoint found. Switch H2 / H3, change the SNI, or scan again."
                     else "✓ ${results.size} working endpoints. Tap one to use it."
             )
         }

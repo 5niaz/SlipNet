@@ -89,7 +89,6 @@ open class XrayCore(private val instanceName: String) {
         if (!waitForPortAvailable(listenPort)) {
             return Result.failure(RuntimeException("Port $listenPort is in use"))
         }
-        if (node.isMasque) return startMasque(context, node, listenPort, listenHost, upstream)
 
         return try {
             val workDir = File(context.filesDir, "xray").apply { mkdirs() }
@@ -182,68 +181,9 @@ open class XrayCore(private val instanceName: String) {
     }
 
     /** Validate a node with `xray run -test`. Returns null when OK, else the error text. */
-    private fun startMasque(
-        context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
-        upstream: XrayConfigBuilder.Upstream?
-    ): Result<Unit> {
-        if (upstream != null) return Result.failure(RuntimeException(
-            "MASQUE (WARP) can't run through another layer: put it as the first (top) layer of the chain"))
-        if (!app.slipnet.tunnel.masque.Masque.isAvailable(context))
-            return Result.failure(RuntimeException("MASQUE core is not in this build (arm64 only)"))
-        return try {
-            val workDir = File(context.filesDir, "masque").apply { mkdirs() }
-            val cfg = File(workDir, "run-$instanceName.json")
-            cfg.writeText(app.slipnet.tunnel.masque.Masque.runConfig(node))
-            val cmd = app.slipnet.tunnel.masque.Masque.command(context, cfg, node, listenHost, listenPort)
-            Log.i(TAG, "Starting MASQUE: ${node.address}:${node.port} ${node.mode} -> socks://$listenHost:$listenPort")
-            val proc = ProcessBuilder(cmd).directory(workDir).redirectErrorStream(true).start()
-            process = proc
-            Thread({
-                try {
-                    val reader = BufferedReader(InputStreamReader(proc.inputStream))
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (debugLogging) Log.d(TAG, line) else if (line.contains("Failed") || line.contains("rror")) Log.w(TAG, line)
-                        recentLog.add(line)
-                        if (recentLog.size > 50) recentLog.removeAt(0)
-                        if (line.contains("Failed to connect tunnel")) lastError = line.substringAfter("Failed to connect tunnel: ").take(300)
-                    }
-                } catch (_: Exception) {
-                }
-            }, "masque-output").apply { isDaemon = true; start() }
-
-            // Wait for the SOCKS listener, then check the tunnel really carries traffic.
-            val deadline = System.currentTimeMillis() + 5000
-            var listening = false
-            while (System.currentTimeMillis() < deadline && proc.isAlive) {
-                try {
-                    java.net.Socket().use { it.connect(java.net.InetSocketAddress(listenHost, listenPort), 200) }
-                    listening = true; break
-                } catch (_: Exception) { Thread.sleep(100) }
-            }
-            if (!listening) {
-                val err = recentLog.lastOrNull { it.isNotBlank() } ?: "usque did not start"
-                stop()
-                return Result.failure(RuntimeException("MASQUE: $err"))
-            }
-            val ok = try { app.slipnet.tunnel.masque.Masque.socksHttp(listenHost, listenPort, 12000) } catch (_: Exception) { false }
-            if (!ok) {
-                val err = lastError ?: "no answer from ${node.address}:${node.port} (try the endpoint scanner or switch HTTP/3 / HTTP/2)"
-                stop()
-                return Result.failure(RuntimeException("MASQUE: $err"))
-            }
-            isReady = true
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start MASQUE", e)
-            stop()
-            Result.failure(e)
-        }
-    }
-
     fun testConfig(context: Context, node: V2rayNode): String? {
         val bin = binaryPath(context)
-        if (!node.isMasque && !File(bin).exists()) return "Xray core not found in this build"
+        if (!File(bin).exists()) return "Xray core not found in this build"
         node.validate()?.let { return it }
         if (node.isMasque) {
             return if (app.slipnet.tunnel.masque.Masque.verify(context, node, node.address.trim(), node.port) != null) null

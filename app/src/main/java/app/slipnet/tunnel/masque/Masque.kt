@@ -23,22 +23,49 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
- * MASQUE (Cloudflare WARP over HTTP/3 CONNECT-IP, or HTTP/2 fallback) through
- * the bundled usque binary (MIT, github.com/Diniboy1123/usque), shipped as
- * libusque.so. usque exposes a local SOCKS5 proxy (TCP + UDP).
+ * MASQUE (Cloudflare WARP) following the Masque-Generator method
+ * (github.com/DarknessShade/Masque-Generator, MIT):
+ *  1. WARP key from a pool of key-generator APIs (Cloudflare workers), the next
+ *     one tried when one fails or is rate limited (1015); direct registration
+ *     with the bundled usque (MIT) as a last resort; or paste the JSON.
+ *  2. Runs on Xray's native "masque" outbound (see XrayConfigBuilder.buildMasqueOutbound):
+ *     SNI masking (tgju.org by default), H2 (TCP+TLS1.2) or H3 (QUIC), fragment / noise.
  *
- * The WARP account (usque's config.json: keys, endpoint, tunnel IPs) lives in
- * [V2rayNode.customJson]; [V2rayNode.address]/[V2rayNode.port] pick the
- * endpoint, [V2rayNode.mode] is "h3" (QUIC) or "h2" (TCP+TLS), [V2rayNode.sni]
- * the SNI.
+ * The account JSON (private_key, endpoint_pub_key, ipv4, ipv6, ...) lives in
+ * [V2rayNode.customJson]; [V2rayNode.address]/[V2rayNode.port] pick the endpoint,
+ * [V2rayNode.mode] is "h2" or "h3", [V2rayNode.sni] the masking SNI,
+ * [V2rayNode.fragmentEnabled] the fragment/noise masking.
  */
 object Masque {
     private const val TAG = "Masque"
     private const val BINARY = "libusque.so"
-    const val DEFAULT_SNI = "consumer-masque.cloudflareclient.com"
+    const val DEFAULT_SNI = "tgju.org"
+    const val DEFAULT_ENDPOINT = "162.159.198.2"
+    /** Key-generator API pool, as used by the Masque-Generator page. */
+    val API_POOL = listOf(
+        "https://masque.configwireguard.workers.dev/",
+        "https://masque.configwireguard2.workers.dev/",
+        "https://masque.configwireguard3.workers.dev/",
+        "https://masque.configwireguard4.workers.dev/"
+    )
+    private var nextApi = 0
+    /** SNI masking choices from the Masque-Generator list. */
+    val SNIS = listOf(
+        "tgju.org", "www.cloudflare.com", "repo.steampowered.com", "profile.activision.com",
+        "store.steampowered.com", "dynu.com", "speed.cloudflare.com", "cdnjs.cloudflare.com",
+        "cloudflare.dev", "research.cloudflare.com", "consumer-masque.cloudflareclient.com",
+        "www.deepseek.com", "www.speedtest.net", "zt-masque.cloudflareclient.com",
+        "www.microsoft.com", "www.apple.com", "www.bing.com", "www.oracle.com",
+        "cdn.jsdelivr.net", "visa.com"
+    )
+    /** Endpoint presets (Masque-Generator "Official" + backup nodes). */
+    val ENDPOINTS = listOf(
+        "162.159.198.2", "162.159.199.2", "2606:4700:103::2", "2606:4700:104::2",
+        "masque1.bestcf.eu.cc", "masque2.bestcf.eu.cc"
+    )
     const val MODE_H3 = "h3"
     const val MODE_H2 = "h2"
-    val PORTS = listOf(443, 500, 1701, 4500, 4443, 8443, 8095)
+    val PORTS = listOf(443, 8095, 8443, 4443, 1701, 4500, 500)
     /** Cloudflare WARP MASQUE ranges (162.159.197.x is WireGuard-WARP, not MASQUE). */
     val RANGES = listOf("162.159.198", "162.159.199")
 
@@ -50,8 +77,47 @@ object Masque {
         o.has("private_key") && o.has("endpoint_pub_key")
     } catch (_: Exception) { false }
 
-    /** Register a new free WARP device. Returns usque's config JSON. */
-    fun register(context: Context): Result<String> {
+    /**
+     * New WARP key: API pool first (rotating, next one on failure), then
+     * direct registration with usque. Returns the account JSON.
+     */
+    fun register(context: Context, onProgress: (String) -> Unit = {}): Result<String> {
+        val errors = mutableListOf<String>()
+        repeat(API_POOL.size) {
+            val i = synchronized(this) { val v = nextApi; nextApi = (nextApi + 1) % API_POOL.size; v }
+            val url = API_POOL[i]
+            onProgress("Requesting a key from API ${i + 1}/${API_POOL.size}…")
+            try {
+                val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 15000
+                    setRequestProperty("User-Agent", "NilmahNet")
+                }
+                val code = c.responseCode
+                val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+                c.disconnect()
+                if (code in 200..299 && isAccount(body)) return Result.success(normalize(body))
+                errors += "API ${i + 1}: HTTP $code" + (if (body.contains("1015")) " (rate limited)" else "")
+            } catch (e: Exception) {
+                errors += "API ${i + 1}: ${e.javaClass.simpleName}"
+            }
+        }
+        onProgress("API pool failed, registering directly with Cloudflare…")
+        return registerDirect(context).recoverCatching {
+            throw RuntimeException(errors.joinToString("; ") + "; direct: " + it.message)
+        }
+    }
+
+    /** Keep only the account fields (drop extras such as "Creator"). */
+    fun normalize(json: String): String {
+        val o = JsonParser.parseString(json).asJsonObject
+        val keep = JsonObject()
+        for (k in listOf("private_key", "endpoint_pub_key", "endpoint_v4", "endpoint_v6", "license", "id", "access_token", "ipv4", "ipv6")) {
+            o.get(k)?.let { keep.add(k, it) }
+        }
+        return keep.toString()
+    }
+
+    private fun registerDirect(context: Context): Result<String> {
         val bin = binaryPath(context)
         if (!File(bin).exists()) return Result.failure(RuntimeException("MASQUE core is not in this build (arm64 only)"))
         val dir = File(context.filesDir, "masque").apply { mkdirs() }
@@ -71,7 +137,7 @@ object Masque {
                 val last = out.lines().lastOrNull { it.isNotBlank() }?.substringAfter("UTC ")?.take(200) ?: "unknown error"
                 return Result.failure(RuntimeException("Registration failed: $last"))
             }
-            Result.success(f.readText())
+            Result.success(normalize(f.readText()))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -82,37 +148,10 @@ object Masque {
     /** New MASQUE node from a usque account JSON. */
     fun nodeFromAccount(account: String, remark: String = ""): V2rayNode {
         val o = JsonParser.parseString(account).asJsonObject
-        val ep = o.get("endpoint_v4")?.asString?.takeIf { it.isNotBlank() } ?: "162.159.198.1"
         return V2rayNode(
-            remark = remark, protocol = V2rayNode.PROTOCOL_MASQUE, address = ep, port = 443,
-            sni = DEFAULT_SNI, mode = MODE_H3, customJson = account
+            remark = remark, protocol = V2rayNode.PROTOCOL_MASQUE, address = DEFAULT_ENDPOINT, port = 443,
+            sni = DEFAULT_SNI, mode = MODE_H2, customJson = normalize(account)
         )
-    }
-
-    /** usque config with the endpoint from the node. */
-    fun runConfig(node: V2rayNode, endpoint: String = node.address.trim()): String {
-        val o: JsonObject = JsonParser.parseString(node.customJson).asJsonObject
-        if (endpoint.contains(':')) {
-            o.addProperty("endpoint_v6", endpoint)
-            o.addProperty("endpoint_h2_v6", endpoint)
-        } else if (endpoint.isNotBlank()) {
-            o.addProperty("endpoint_v4", endpoint)
-            o.addProperty("endpoint_h2_v4", endpoint)
-        }
-        return o.toString()
-    }
-
-    fun command(context: Context, cfg: File, node: V2rayNode, host: String, port: Int,
-                endpoint: String = node.address.trim(), epPort: Int = node.port): List<String> {
-        val args = mutableListOf(
-            binaryPath(context), "-c", cfg.absolutePath, "socks",
-            "-b", host, "-p", port.toString(), "-P", epPort.toString(),
-            "-s", node.sni.ifBlank { DEFAULT_SNI },
-            "-d", "1.1.1.1", "-d", "8.8.8.8", "--always-reconnect"
-        )
-        if (node.mode == MODE_H2) args += "--http2"
-        if (endpoint.contains(':')) args += "-6"
-        return args
     }
 
     // ---------------------------------------------------------------- scanner
@@ -132,11 +171,11 @@ object Masque {
         onProgress: (String) -> Unit = {}
     ): List<ScanResult> = withContext(Dispatchers.IO) {
         val h2 = node.mode == MODE_H2
-        val ports = if (h2) listOf(443) else PORTS
+        val ports = PORTS
         val rnd = SecureRandom()
         val candidates = LinkedHashSet<Pair<String, Int>>()
         // Always include the known defaults
-        for (r in RANGES) for (h in listOf(1, 2)) candidates += "$r.$h" to 443
+        for (r in RANGES) candidates += "$r.2" to 443
         while (candidates.size < samples) {
             val ip = RANGES[rnd.nextInt(RANGES.size)] + "." + (1 + rnd.nextInt(254))
             candidates += ip to ports[rnd.nextInt(ports.size)]
@@ -206,31 +245,19 @@ object Masque {
         }
     } catch (_: Exception) { null }
 
-    /** Start usque on a free port with this endpoint and fetch a page through it. */
+    /** Start Xray's MASQUE outbound on a free port with this endpoint and fetch a page through it. */
     fun verify(context: Context, node: V2rayNode, ip: String, port: Int, timeoutMs: Int = 9000): Long? {
-        val bin = binaryPath(context)
-        if (!File(bin).exists()) return null
-        val dir = File(context.filesDir, "masque").apply { mkdirs() }
-        val cfg = File(dir, "scan-$ip-$port.json")
-        var proc: Process? = null
+        val core = app.slipnet.tunnel.XrayCore("masque-test-${ip.replace(':', '_')}-$port")
         return try {
-            cfg.writeText(runConfig(node, ip))
             val lp = ServerSocket(0).use { it.localPort }
-            proc = ProcessBuilder(command(context, cfg, node, "127.0.0.1", lp, ip, port))
-                .directory(dir).redirectErrorStream(true).redirectOutput(File(dir, "scan.log")).start()
-            // wait for SOCKS listener
-            val until = System.currentTimeMillis() + 3000
-            while (System.currentTimeMillis() < until) {
-                try { Socket().use { it.connect(InetSocketAddress("127.0.0.1", lp), 200) }; break } catch (_: Exception) { Thread.sleep(100) }
-            }
+            if (core.start(context, node.copy(address = ip, port = port), lp, "127.0.0.1").isFailure) return null
             val t0 = System.nanoTime()
             if (socksHttp("127.0.0.1", lp, timeoutMs)) (System.nanoTime() - t0) / 1_000_000 else null
         } catch (e: Exception) {
             Log.d(TAG, "verify $ip:$port failed: ${e.message}")
             null
         } finally {
-            proc?.destroy()
-            cfg.delete()
+            core.stop()
         }
     }
 
