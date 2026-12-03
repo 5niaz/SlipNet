@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-24 — Clash server picker, real ping
+
+**فارسی**
+- «No target» خطای اتصال نبود؛ دکمه پینگ صفحه اصلی برای Clash/WireGuard هدفی نداشت. حالا پینگ این پروفایل‌ها یک درخواست واقعی از داخل هسته است و بهترین تأخیر یا «No working proxy» را نشان می‌دهد.
+- در Clash یک لیست کشویی «Server» همیشه بالای تنظیمات هست (Auto یا هر پروکسی)، به‌همراه پیام «Loading proxy list…».
+
+**English**
+- Main-screen ping for Clash/WireGuard profiles now runs a real test through mihomo (best delay / "No working proxy") instead of "No target".
+- Clash editor: always-visible "Server" dropdown (Auto or any proxy) once the list loads; loading hint; clearer list errors.
+
 ## v2.5.6-bridge-scanner-23 — Clash/WireGuard on Android fix
 
 **فارسی**

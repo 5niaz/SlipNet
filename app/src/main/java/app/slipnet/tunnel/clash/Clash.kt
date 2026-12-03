@@ -202,9 +202,10 @@ object Clash {
         context: Context, node: V2rayNode, contentOverride: String? = null,
         timeoutMs: Int = 6000, concurrency: Int = 16, cancel: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-        onResult: (ProxyResult) -> Unit = {}
+        onResult: (ProxyResult) -> Unit = {},
+        instanceName: String = "test"
     ): Result<List<ProxyResult>> {
-        val inst = Instance("test")
+        val inst = Instance(instanceName)
         val lp = freePort()
         val r = inst.start(context, node, "127.0.0.1", lp, null, inspect = true, contentOverride = contentOverride)
         if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)

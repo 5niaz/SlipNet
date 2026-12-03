@@ -539,6 +539,7 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     var speeds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var tested by remember { mutableStateOf(false) }
     var listErr by remember { mutableStateOf<String?>(null) }
+    var listing by remember { mutableStateOf(false) }
     val wg = o.kind == "wireguard" || app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(o.content)
 
     val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -559,13 +560,15 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     androidx.compose.runtime.LaunchedEffect(o.content, wg) {
         if (wg || o.content.isBlank()) return@LaunchedEffect
         kotlinx.coroutines.delay(700)
+        listing = true
         val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             app.slipnet.tunnel.clash.Clash.listProxies(context, node, contentOverride = o.content)
         }
         r.fold(
             onSuccess = { l -> if (!busy) { results = l; tested = false; speeds = emptyMap() }; listErr = if (l.isEmpty()) "No proxies found in this source" else null },
-            onFailure = { listErr = "✗ ${it.message}" }
+            onFailure = { listErr = "✗ Proxy list: ${it.message}" }
         )
+        listing = false
     }
     // A new subscription URL is downloaded right away
     androidx.compose.runtime.LaunchedEffect(o.url) {
@@ -624,14 +627,19 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         }
     }
 
+    if (!wg && results.isNotEmpty()) {
+        val autoLabel = "⚡ Auto (fastest)"
+        val cur = if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT && o.select.isNotBlank()) o.select else autoLabel
+        Dropdown("Server (${results.size} proxies)", cur, listOf(autoLabel) + results.map { it.name }) { v ->
+            if (v == autoLabel) set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_AUTO; select = "" }
+            else set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT; select = v }
+        }
+    } else if (!wg && listing) {
+        Hint("Loading proxy list…")
+    }
     Dropdown("Proxy choice", o.mode, app.slipnet.tunnel.clash.ClashConfig.MODES, { app.slipnet.tunnel.clash.ClashConfig.modeLabel(it) }) { v -> set { mode = v } }
     if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) {
-        if (results.isNotEmpty()) {
-            Dropdown("Proxy", o.select.ifBlank { results.first().name }, results.map { it.name }) { v -> set { select = v } }
-            if (o.select.isBlank()) androidx.compose.runtime.SideEffect { set { select = results.first().name } }
-        } else {
-            Field("Proxy name", o.select, "exact name, or tap one in the list") { v -> set { select = v } }
-        }
+        if (results.isEmpty()) Field("Proxy name", o.select, "exact name, or pick one from the list") { v -> set { select = v } }
     } else {
         Field("Name filter (regex, optional)", o.filter, "e.g. DE|NL|Germany") { v -> set { filter = v } }
     }

@@ -117,7 +117,8 @@ class MainViewModel @Inject constructor(
     private val resolverScannerRepository: ResolverScannerRepository,
     private val configExporter: ConfigExporter,
     private val configImporter: ConfigImporter,
-    private val preferencesDataStore: PreferencesDataStore
+    private val preferencesDataStore: PreferencesDataStore,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -943,8 +944,12 @@ class MainViewModel @Inject constructor(
             try {
                 val jobs = profiles.filter { it.tunnelType !in skipped }.map { profile ->
                     launch {
-                        val target = getSimplePingTarget(profile)
-                        val result = if (target != null) {
+                        val clashNode = if (profile.tunnelType == TunnelType.VLESS)
+                            try { profile.toV2rayNode().takeIf { it.isClash } } catch (_: Exception) { null } else null
+                        val target = if (clashNode != null) null else getSimplePingTarget(profile)
+                        val result = if (clashNode != null) {
+                            clashPing(clashNode)
+                        } else if (target != null) {
                             pingTcp(target.first, target.second)
                         } else {
                             PingResult.Error("No target")
@@ -959,6 +964,19 @@ class MainViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isPingRunning = false)
             }
         }
+    }
+
+    /** Clash / WireGuard: a real request through the core; best delay of the working proxies. */
+    private suspend fun clashPing(node: app.slipnet.tunnel.v2ray.V2rayNode): PingResult = withContext(Dispatchers.IO) {
+        val r = app.slipnet.tunnel.clash.Clash.testAll(appContext, node, timeoutMs = 6000, concurrency = 8, instanceName = "ping-" + node.hashCode().toUInt())
+        r.fold(
+            onSuccess = { l ->
+                val best = l.firstOrNull { it.delayMs != null }
+                if (best != null) PingResult.Success(best.delayMs!!.toLong())
+                else PingResult.Error(if (l.isEmpty()) "No proxies" else "No working proxy")
+            },
+            onFailure = { PingResult.Error(it.message?.removePrefix("Clash: ")?.take(25) ?: "Failed") }
+        )
     }
 
     private suspend fun getSimplePingTarget(profile: ServerProfile): Pair<String, Int>? {
