@@ -99,7 +99,7 @@ object Clash {
             if (content.isBlank()) return Result.failure(RuntimeException("No proxies in this profile"))
             val dir = workDir(context, name)
             val provider = File(dir, "proxies.yaml")
-            provider.writeText(ClashConfig.providerContent(content, node.remark))
+            provider.writeText(ClashConfig.yamlSafe(ClashConfig.providerContent(content, node.remark)))
             controllerPort = freePort()
             secret = UUID.randomUUID().toString()
             val up = upstream?.let { ClashConfig.Upstream(it.host, it.port, it.username, it.password) }
@@ -107,7 +107,7 @@ object Clash {
             val cfg = if (inspect) ClashConfig.buildInspect(o, provider.absolutePath, listenPort, controllerPort, secret, up, dns, pinned)
             else ClashConfig.buildRuntime(o, provider.absolutePath, listenHost, listenPort, controllerPort, secret, up, dns)
             val cfgFile = File(dir, "config.yaml")
-            cfgFile.writeText(cfg)
+            cfgFile.writeText(ClashConfig.yamlSafe(cfg))
             val pb = ProcessBuilder(binaryPath(context), "-d", dir.absolutePath, "-f", cfgFile.absolutePath)
                 .directory(dir).redirectErrorStream(true)
             pb.environment()["HOME"] = dir.absolutePath

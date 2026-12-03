@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-21 — Clash/WireGuard fix
+
+**فارسی**
+- رفع خطای «Parse config error: yaml: … unknown escape character» روی گوشی: اندروید `/` را در JSON به شکل `\/` می‌نویسد که در YAML معتبر نیست؛ حالا قبل از اجرای mihomo درست می‌شود. این خطا همه پروفایل‌های Clash و WireGuard (اتصال، تست و اسکن) را از کار می‌انداخت.
+- وایرگارد حالا پروتکل جدا دارد: در لیست Protocol گزینه «WireGuard / AmneziaWG»؛ دیگر «Clash (mihomo)» نشان داده نمی‌شود.
+
+**English**
+- Fix mihomo YAML parse error on Android ("unknown escape character"): Android org.json escapes `/` as `\/`; generated config and provider files are unescaped before writing. Affected every Clash/WireGuard connect, test and scan in -19/-20.
+- WireGuard shows as its own protocol "WireGuard / AmneziaWG" in the editor (mihomo core underneath); the old Xray WireGuard only appears for existing profiles of that type.
+
 ## v2.5.6-bridge-scanner-20 — Clash & WireGuard scanners, import from file
 
 **فارسی**

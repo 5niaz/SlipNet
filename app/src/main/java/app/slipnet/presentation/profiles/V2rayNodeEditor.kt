@@ -91,11 +91,28 @@ fun V2rayNodeEditor(
         Section("Server") {
             Dropdown(
                 label = "Protocol",
-                value = node.protocol,
-                options = V2rayNode.PROTOCOLS,
-                display = { V2rayNode.protocolDisplayName(it) },
-                onSelect = { p ->
+                value = if (node.isClash && app.slipnet.tunnel.clash.ClashConfig.options(node).kind == "wireguard") PROTO_WG_CLASH else node.protocol,
+                options = V2rayNode.PROTOCOLS.flatMap {
+                    if (it == V2rayNode.PROTOCOL_WIREGUARD) {
+                        if (node.protocol == V2rayNode.PROTOCOL_WIREGUARD) listOf(PROTO_WG_CLASH, it) else listOf(PROTO_WG_CLASH)
+                    } else listOf(it)
+                },
+                display = {
+                    when (it) {
+                        PROTO_WG_CLASH -> "WireGuard / AmneziaWG"
+                        V2rayNode.PROTOCOL_WIREGUARD -> "WireGuard (Xray, old)"
+                        else -> V2rayNode.protocolDisplayName(it)
+                    }
+                },
+                onSelect = { sel ->
+                    val toWg = sel == PROTO_WG_CLASH
+                    val p = if (toWg) V2rayNode.PROTOCOL_CLASH else sel
                     upd {
+                        val wasWg = protocol == V2rayNode.PROTOCOL_CLASH && customJson.contains("\"kind\":\"wireguard\"")
+                        if (p == V2rayNode.PROTOCOL_CLASH && (toWg != wasWg || protocol != V2rayNode.PROTOCOL_CLASH)) {
+                            customJson = (if (toWg) app.slipnet.tunnel.clash.ClashConfig.newWireGuardNode() else app.slipnet.tunnel.clash.ClashConfig.newNode()).customJson
+                            address = ""; port = 0
+                        }
                         protocol = p
                         if (p == V2rayNode.PROTOCOL_SHADOWSOCKS && method !in V2rayNode.SS_METHODS) method = "aes-256-gcm"
                         if (p == V2rayNode.PROTOCOL_VMESS && method !in V2rayNode.VMESS_CIPHERS) method = "auto"
@@ -279,7 +296,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (node.isClash) "Test connection (Clash core)" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
+            Text(if (node.isClash) "Test connection" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -536,7 +553,7 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         }
     }
 
-    Hint(if (wg) "WireGuard / AmneziaWG runs on the Clash (mihomo) core. Paste or open a .conf file (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5 are supported)."
+    Hint(if (wg) "WireGuard / AmneziaWG: paste or open a .conf file (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5 are supported)."
         else "Clash (mihomo) core: paste a Clash YAML config, share links (vless, vmess, trojan, ss, ssr, hysteria, hysteria2, tuic, wireguard, anytls, ...), a base64 subscription, or use a subscription URL.")
 
     if (!wg) {
@@ -728,3 +745,5 @@ private fun WireGuardScanner(
         }
     }
 }
+
+private const val PROTO_WG_CLASH = "wireguard-mihomo"

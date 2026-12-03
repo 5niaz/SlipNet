@@ -314,6 +314,16 @@ object ClashConfig {
         buildRuntime(o.copy(mode = MODE_SELECT, select = "", filter = ""), providerFile, "127.0.0.1", listenPort,
             controllerPort, secret, upstream, dnsServers, pinned = pinned)
 
+    /**
+     * Android's org.json writes "/" as "\\/", which is valid JSON but not valid
+     * YAML (mihomo: "found unknown escape character"). Undo it before writing.
+     */
+    fun yamlSafe(json: String): String {
+        val t = json.trimStart()
+        if (!t.startsWith("{") && !t.startsWith("[")) return json
+        return Regex("""(?<!\\)((?:\\\\)*)\\/""").replace(json) { it.groupValues[1] + "/" }
+    }
+
     // ── Scanners ─────────────────────────────────────────────────────────
 
     const val WARP_PUBLIC_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
