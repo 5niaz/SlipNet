@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-23 — Clash/WireGuard on Android fix
+
+**فارسی**
+- علت اصلی خرابی Clash و WireGuard روی گوشی پیدا شد: اندروید اتصال HTTP ساده به 127.0.0.1 (کنترلر mihomo) را می‌بست، پس تست، اسکن و اتصال همیشه خطا می‌داد. حالا مجاز است (لینک سابسکرایب http هم کار می‌کند).
+- پیام خطا وقتی هسته بالا می‌آید ولی جواب نمی‌دهد واضح‌تر شد.
+
+**English**
+- Root cause of Clash/WireGuard failures on device: Android blocked cleartext HTTP to the local mihomo controller (127.0.0.1). Added network_security_config permitting cleartext (also allows http:// subscriptions).
+- Clearer error when the core runs but its controller does not answer.
+
 ## v2.5.6-bridge-scanner-22 — Clash proxy list
 
 **فارسی**

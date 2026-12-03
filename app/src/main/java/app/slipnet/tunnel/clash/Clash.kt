@@ -149,7 +149,8 @@ object Clash {
                 }
                 Thread.sleep(150)
             }
-            val err = lastError ?: log.lastOrNull { it.isNotBlank() } ?: "core did not start"
+            val err = if (proc.isAlive) "core started but its controller did not answer" + (lastError?.let { " ($it)" } ?: "")
+                else lastError ?: log.lastOrNull { it.isNotBlank() } ?: "core did not start"
             stop()
             return Result.failure(RuntimeException("Clash: $err"))
         }
