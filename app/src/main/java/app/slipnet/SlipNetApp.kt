@@ -20,6 +20,8 @@ class SlipNetApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
+        // Apply a staged backup restore before Room / DataStore are opened.
+        app.slipnet.data.backup.BackupManager.applyPendingRestore(this)
         super.onCreate()
         createNotificationChannels()
         appScope.launch { preferencesDataStore.ensureProxyPortInitialized() }

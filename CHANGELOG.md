@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-18 — Backup & restore
+
+**فارسی**
+- **بکاپ و ریستور** در تنظیمات (بخش «Backup & restore»): همه پروفایل‌ها و زنجیره‌ها، همه تنظیمات، آمار مصرف دیتا و کلیدهای WARP (MASQUE / Aether) در یک فایل `.nmbk`. رمز اختیاری با AES-256-GCM.
+- ریستور: فایل بررسی می‌شود (تعداد پروفایل و زنجیره و تاریخ نمایش داده می‌شود)، بعد برنامه بسته و دوباره باز می‌شود و داده‌ها قبل از باز شدن دیتابیس جایگزین می‌شوند. بکاپ نسخه جدیدتر روی برنامه قدیمی‌تر ریستور نمی‌شود.
+- شامل همه امکانات نسخه 17 (جستجوگر SOCKS5 و DoH، مصرف دیتا).
+
+**English**
+- Backup & restore in Settings: profiles, chains, all settings, data usage and WARP identities in one `.nmbk` file, optional AES-256-GCM password. Restore is validated, staged and applied at the next start before Room/DataStore open; the app restarts itself. Newer-schema backups are refused.
+
 ## v2.5.6-bridge-scanner-17 — SOCKS5 / DoH finder + data usage
 
 **فارسی**

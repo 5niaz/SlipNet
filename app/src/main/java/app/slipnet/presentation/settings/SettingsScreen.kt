@@ -130,6 +130,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberCoroutineScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -335,6 +342,9 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // Backup & restore
+            BackupRestoreSection()
 
             // Proxy Settings
             SettingsSection(
@@ -2792,4 +2802,184 @@ private fun sampleRandomResolversFromBuiltIn(
     result.joinToString("\n")
 } catch (_: Exception) {
     ""
+}
+
+
+/**
+ * Backup & restore of all profiles, chains, settings, data usage and WARP
+ * identities into one file, with optional password.
+ */
+@Composable
+private fun BackupRestoreSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var backupPassword by remember { mutableStateOf("") }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var restorePassword by remember { mutableStateOf("") }
+    var restoreNeedsPassword by remember { mutableStateOf(false) }
+    var restoreInfo by remember { mutableStateOf<app.slipnet.data.backup.BackupManager.Manifest?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    val createLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val pw = backupPassword
+        busy = true
+        scope.launch {
+            message = try {
+                withContext(Dispatchers.IO) {
+                    val bytes = app.slipnet.data.backup.BackupManager.createBackup(context, pw.ifEmpty { null })
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw java.io.IOException("Cannot write file")
+                }
+                "Backup saved" + if (pw.isNotEmpty()) " (password protected)." else "."
+            } catch (e: Exception) {
+                "Backup failed: ${e.message}"
+            }
+            backupPassword = ""
+            busy = false
+        }
+    }
+
+    fun inspectRestore(bytes: ByteArray, pw: String?) {
+        scope.launch {
+            try {
+                val m = withContext(Dispatchers.IO) { app.slipnet.data.backup.BackupManager.inspect(bytes, pw) }
+                restoreNeedsPassword = false
+                restoreInfo = m
+            } catch (e: app.slipnet.data.backup.BackupManager.NeedsPasswordException) {
+                restoreNeedsPassword = true
+            } catch (e: app.slipnet.data.backup.BackupManager.WrongPasswordException) {
+                restoreNeedsPassword = true
+                message = "Wrong password."
+            } catch (e: Exception) {
+                pendingRestoreBytes = null
+                message = "Not a valid backup: ${e.message}"
+            }
+        }
+    }
+
+    val openLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                try { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } catch (_: Exception) { null }
+            }
+            if (bytes == null || bytes.isEmpty()) { message = "Cannot read the file."; return@launch }
+            pendingRestoreBytes = bytes
+            restorePassword = ""
+            inspectRestore(bytes, null)
+        }
+    }
+
+    SettingsSection(title = "Backup & restore") {
+        ClickableSettingItem(
+            icon = Icons.Default.Save,
+            title = "Back up settings & configs",
+            description = "Profiles, chains, all settings, data usage and WARP keys in one file",
+            onClick = { if (!busy) showBackupDialog = true }
+        )
+        ClickableSettingItem(
+            icon = Icons.Default.Restore,
+            title = "Restore from backup",
+            description = "Replaces current profiles and settings, then restarts the app",
+            onClick = { if (!busy) openLauncher.launch(arrayOf("*/*")) }
+        )
+    }
+
+    if (showBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupDialog = false },
+            title = { Text("Back up") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("The backup contains passwords and keys of your configs. A password encrypts it (AES-256). Leave empty for no password.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = backupPassword, onValueChange = { backupPassword = it },
+                        label = { Text("Password (optional)") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBackupDialog = false
+                    val date = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US).format(java.util.Date())
+                    createLauncher.launch("NilmahNet-backup-$date.nmbk")
+                }) { Text("Choose location") }
+            },
+            dismissButton = { TextButton(onClick = { showBackupDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (restoreNeedsPassword && pendingRestoreBytes != null) {
+        AlertDialog(
+            onDismissRequest = { restoreNeedsPassword = false; pendingRestoreBytes = null },
+            title = { Text("Backup password") },
+            text = {
+                OutlinedTextField(
+                    value = restorePassword, onValueChange = { restorePassword = it },
+                    label = { Text("Password") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    restoreNeedsPassword = false
+                    pendingRestoreBytes?.let { inspectRestore(it, restorePassword) }
+                }) { Text("Open") }
+            },
+            dismissButton = { TextButton(onClick = { restoreNeedsPassword = false; pendingRestoreBytes = null }) { Text("Cancel") } }
+        )
+    }
+
+    restoreInfo?.let { info ->
+        val created = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(info.created))
+        AlertDialog(
+            onDismissRequest = { restoreInfo = null; pendingRestoreBytes = null },
+            title = { Text("Restore this backup?") },
+            text = {
+                Text("Created $created (app ${info.versionName}).\n" +
+                    "${info.profiles} profiles, ${info.chains} chains, settings and data usage.\n\n" +
+                    "Your current profiles and settings will be replaced. The VPN disconnects and the app restarts. If it does not reopen, open it again.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val bytes = pendingRestoreBytes
+                    val pw = restorePassword.ifEmpty { null }
+                    restoreInfo = null
+                    if (bytes != null) {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.slipnet.data.backup.BackupManager.stageRestore(context, bytes, pw)
+                                }
+                                kotlinx.coroutines.delay(300)
+                                app.slipnet.data.backup.BackupManager.restartApp(context)
+                            } catch (e: Exception) {
+                                message = "Restore failed: ${e.message}"
+                            }
+                        }
+                    }
+                }) { Text("Restore", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { restoreInfo = null; pendingRestoreBytes = null }) { Text("Cancel") } }
+        )
+    }
+
+    message?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { message = null },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } }
+        )
+    }
 }
