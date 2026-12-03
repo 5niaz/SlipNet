@@ -87,8 +87,9 @@ data class V2rayNode(
     /** Short label for lists: "VLESS · ws · tls". */
     val isMasque: Boolean get() = protocol == PROTOCOL_MASQUE
     val isAether: Boolean get() = protocol == PROTOCOL_AETHER
+    val isClash: Boolean get() = protocol == PROTOCOL_CLASH
 
-    fun summary(): String = if (isAether) app.slipnet.tunnel.aether.AetherConfig.summary(this) else if (isCustom) "Custom JSON" else if (isMasque) "MASQUE · ${if (mode == "h2") "HTTP/2" else "HTTP/3"}" else buildString {
+    fun summary(): String = if (isClash) app.slipnet.tunnel.clash.ClashConfig.summary(this) else if (isAether) app.slipnet.tunnel.aether.AetherConfig.summary(this) else if (isCustom) "Custom JSON" else if (isMasque) "MASQUE · ${if (mode == "h2") "HTTP/2" else "HTTP/3"}" else buildString {
         append(protocolDisplayName(protocol))
         if (protocol in STREAM_PROTOCOLS) {
             append(" · ").append(network)
@@ -98,6 +99,7 @@ data class V2rayNode(
 
     /** Validation error for the editor, or null when the node can be started. */
     fun validate(): String? {
+        if (isClash) return app.slipnet.tunnel.clash.ClashConfig.validate(this)
         if (isCustom) {
             if (customJson.isBlank()) return "Paste an Xray JSON config"
             return try {
@@ -149,6 +151,8 @@ data class V2rayNode(
         const val PROTOCOL_CUSTOM = "custom"
         const val PROTOCOL_MASQUE = "masque"
         const val PROTOCOL_AETHER = "aether"
+        /** Clash / mihomo core: Clash YAML, subscriptions, WireGuard/AmneziaWG (see tunnel/clash). */
+        const val PROTOCOL_CLASH = "clash"
 
         const val NET_TCP = "tcp"
         const val NET_WS = "ws"
@@ -163,7 +167,7 @@ data class V2rayNode(
 
         val PROTOCOLS = listOf(
             PROTOCOL_VLESS, PROTOCOL_VMESS, PROTOCOL_TROJAN, PROTOCOL_SHADOWSOCKS,
-            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_MASQUE, PROTOCOL_AETHER, PROTOCOL_CUSTOM
+            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_MASQUE, PROTOCOL_AETHER, PROTOCOL_CLASH, PROTOCOL_CUSTOM
         )
         /** Protocols that ride on Xray streamSettings (transport + TLS/REALITY). */
         val STREAM_PROTOCOLS = setOf(
@@ -196,6 +200,7 @@ data class V2rayNode(
             PROTOCOL_CUSTOM -> "Custom JSON"
             PROTOCOL_MASQUE -> "MASQUE (WARP)"
             PROTOCOL_AETHER -> "Aether core (WARP)"
+            PROTOCOL_CLASH -> "Clash (mihomo)"
             else -> p
         }
 

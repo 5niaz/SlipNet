@@ -181,6 +181,16 @@ class ConfigImporter @Inject constructor() {
             else ImportResult.Error(err)
         }
 
+        // Clash YAML config or WireGuard / AmneziaWG .conf → one Clash (mihomo) profile
+        if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(expanded) || app.slipnet.tunnel.clash.ClashConfig.isClashYaml(expanded)) {
+            val wg = app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(expanded)
+            val o = app.slipnet.tunnel.clash.ClashConfig.Options(content = expanded, kind = if (wg) "wireguard" else "clash")
+            val node = app.slipnet.tunnel.clash.ClashConfig.newNode(
+                if (wg) (if (app.slipnet.tunnel.clash.ClashConfig.isAmnezia(expanded)) "AmneziaWG" else "WireGuard") else "Clash config", o)
+            return ImportResult.Success(listOf(node.toProfile()),
+                if (wg) emptyList() else listOf("${app.slipnet.tunnel.clash.ClashConfig.proxyCount(expanded)} proxies in one Clash profile (Auto picks the fastest)"))
+        }
+
         // v2rayNG-style subscription body (base64 of share links)
         val subscriptionLinks = if (!expanded.contains("://")) {
             app.slipnet.tunnel.v2ray.V2rayLinks.extractLinks(expanded)
@@ -276,6 +286,14 @@ class ConfigImporter @Inject constructor() {
                 is ProfileParseResult.Warning -> warnings.add(parseResult.message)
                 is ProfileParseResult.Error -> warnings.add(parseResult.message)
             }
+        }
+
+        // DNS tunnel protocols removed from Nilmah net: skip them.
+        val removed = profiles.filter { it.tunnelType in app.slipnet.domain.model.REMOVED_TUNNEL_TYPES }
+        if (removed.isNotEmpty()) {
+            profiles.removeAll(removed)
+            warnings.add("Skipped ${removed.size} profile(s) of removed protocols (" +
+                removed.map { it.tunnelType.displayName }.distinct().joinToString() + ")")
         }
 
         if (profiles.isEmpty()) {

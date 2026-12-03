@@ -16,6 +16,8 @@ import app.slipnet.domain.model.ServerProfile
 import app.slipnet.domain.model.TrafficStats
 import app.slipnet.domain.model.TunnelType
 import app.slipnet.domain.model.isAvailable
+import app.slipnet.domain.model.isRemoved
+import app.slipnet.tunnel.v2ray.toProfile
 import app.slipnet.domain.model.E2eTestResult
 import app.slipnet.domain.repository.ChainRepository
 import app.slipnet.domain.repository.ProfileRepository
@@ -365,7 +367,8 @@ class MainViewModel @Inject constructor(
         }
         if (!targetProfile.tunnelType.isAvailable()) {
             _uiState.value = _uiState.value.copy(
-                error = "${targetProfile.tunnelType.displayName} is not available in this edition"
+                error = if (targetProfile.tunnelType.isRemoved()) "${targetProfile.tunnelType.displayName} was removed from Nilmah net. Delete this profile or use another protocol."
+                    else "${targetProfile.tunnelType.displayName} is not available in this edition"
             )
             return
         }
@@ -598,6 +601,11 @@ class MainViewModel @Inject constructor(
         }
         val node = profile.toV2rayNodeSafe()
         if (node.isAether) { _uiState.value = _uiState.value.copy(error = "Aether profiles have no Xray JSON; share the link"); return }
+        if (node.isClash) {
+            val o = app.slipnet.tunnel.clash.ClashConfig.options(node)
+            _uiState.value = _uiState.value.copy(exportedJson = app.slipnet.tunnel.clash.ClashConfig.providerContent(o.content, node.remark))
+            return
+        }
         val json = try {
             app.slipnet.tunnel.v2ray.XrayConfigBuilder.build(node, "127.0.0.1", 10808, logLevel = "warning")
         } catch (e: Exception) { _uiState.value = _uiState.value.copy(error = "Export failed: ${e.message}"); return }
@@ -675,6 +683,15 @@ class MainViewModel @Inject constructor(
                 }
                 if (body.isNullOrBlank()) {
                     _uiState.value = _uiState.value.copy(error = "Could not download subscription")
+                } else if (app.slipnet.tunnel.clash.ClashConfig.isClashYaml(body)) {
+                    // Clash subscription: keep the URL so it refreshes on connect
+                    val o = app.slipnet.tunnel.clash.ClashConfig.Options(url = trimmed, content = body, updatedAt = System.currentTimeMillis())
+                    val node = app.slipnet.tunnel.clash.ClashConfig.newNode("Clash subscription", o)
+                    _uiState.value = _uiState.value.copy(
+                        importPreview = ImportPreview(listOf(node.toProfile()),
+                            listOf("${app.slipnet.tunnel.clash.ClashConfig.proxyCount(body)} proxies, refreshed on every connect")),
+                        pendingEncryptedImport = null
+                    )
                 } else {
                     parseImportConfig(body, bundlePassword)
                 }

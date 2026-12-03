@@ -184,7 +184,7 @@ fun EditChainScreen(
                 item {
                     var showDropdown by remember { mutableStateOf(false) }
                     val availableProfiles = uiState.allProfiles.filter {
-                        it.id !in uiState.selectedProfileIds
+                        it.id !in uiState.selectedProfileIds && it.tunnelType !in app.slipnet.domain.model.REMOVED_TUNNEL_TYPES
                     }
 
                     OutlinedButton(
@@ -204,7 +204,7 @@ fun EditChainScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "No compatible profiles. Add a V2Ray, Tor, SSH, SOCKS5, DNSTT, NaiveProxy, Slipstream or DoH profile first.",
+                                        "No compatible profiles. Add a V2Ray, Clash, WireGuard, MASQUE, Tor, SSH, SOCKS5, NaiveProxy or DoH profile first.",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 },

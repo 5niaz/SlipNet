@@ -1,6 +1,8 @@
 package app.slipnet.presentation.profiles
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.slipnet.tunnel.v2ray.V2rayNode
+import kotlinx.coroutines.launch
 
 /**
  * v2rayNG-style editor for one V2Ray/Xray server: protocol, server, transport,
@@ -105,6 +108,13 @@ fun V2rayNodeEditor(
                             if (address.isBlank()) address = app.slipnet.tunnel.masque.Masque.DEFAULT_ENDPOINT
                             if (customJson.isNotBlank() && !customJson.contains("private_key")) customJson = ""
                         }
+                        if (p == V2rayNode.PROTOCOL_CLASH) {
+                            security = V2rayNode.SEC_NONE
+                            if (!customJson.contains("\"mode\"") || !customJson.contains("\"kind\"")) {
+                                customJson = app.slipnet.tunnel.clash.ClashConfig.newNode().customJson
+                                address = ""; port = 0
+                            }
+                        }
                         if (p == V2rayNode.PROTOCOL_AETHER) {
                             security = V2rayNode.SEC_NONE
                             if (customJson.isBlank() || !customJson.contains("\"scan\"")) {
@@ -122,6 +132,10 @@ fun V2rayNodeEditor(
             }
             if (node.isAether) {
                 AetherSection(node, masque, ::upd)
+                return@Section
+            }
+            if (node.isClash) {
+                ClashSection(node, ::upd)
                 return@Section
             }
 
@@ -221,7 +235,7 @@ fun V2rayNodeEditor(
             }
         }
 
-        if (!node.isCustom && !node.isMasque && !node.isAether && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+        if (!node.isCustom && !node.isMasque && !node.isAether && !node.isClash && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
             Section("Security") {
                 if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
                     Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
@@ -265,7 +279,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
+            Text(if (node.isClash) "Test connection (Clash core)" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -486,5 +500,136 @@ private fun AetherSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> U
                 Text(if (selected) "pinned" else "tap to pin", style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+}
+
+
+/** Clash (mihomo) profile: source, proxy choice and a real test of every proxy. */
+@Composable
+private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val o = app.slipnet.tunnel.clash.ClashConfig.options(node)
+    fun set(change: app.slipnet.tunnel.clash.ClashConfig.Options.() -> Unit) {
+        val n = o.copy().apply(change)
+        upd { customJson = app.slipnet.tunnel.clash.ClashConfig.toJson(n) }
+    }
+    var useUrl by remember { mutableStateOf(o.url.isNotBlank()) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<app.slipnet.tunnel.clash.Clash.ProxyResult>>(emptyList()) }
+    val wg = o.kind == "wireguard" || app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(o.content)
+
+    val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = try { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (_: Exception) { null }
+            if (text.isNullOrBlank()) status = "Cannot read the file"
+            else {
+                set { content = text; url = "" ; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(text)) kind = "wireguard" }
+                useUrl = false
+                status = "Loaded ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(text)} proxies from file"
+            }
+        }
+    }
+
+    Hint(if (wg) "WireGuard / AmneziaWG runs on the Clash (mihomo) core. Paste or open a .conf file (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5 are supported)."
+        else "Clash (mihomo) core: paste a Clash YAML config, share links (vless, vmess, trojan, ss, ssr, hysteria, hysteria2, tuic, wireguard, anytls, ...), a base64 subscription, or use a subscription URL.")
+
+    if (!wg) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            androidx.compose.material3.FilterChip(selected = !useUrl, onClick = { useUrl = false; set { url = "" } }, label = { Text("Paste / file") })
+            androidx.compose.material3.FilterChip(selected = useUrl, onClick = { useUrl = true }, label = { Text("Subscription URL") })
+        }
+    }
+    if (useUrl && !wg) {
+        Field("Subscription URL", o.url, "https://...") { v -> set { url = v.trim() } }
+        Field("User-Agent", o.userAgent, "clash.meta") { v -> set { userAgent = v } }
+        if (o.updatedAt > 0) Hint("Last update: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(o.updatedAt)) +
+            " · ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(o.content)} proxies. The app refreshes it on every connect.")
+        OutlinedButton(enabled = !busy && o.url.isNotBlank(), onClick = {
+            busy = true; status = "Downloading…"
+            scope.launch {
+                status = try {
+                    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, o.userAgent) }
+                    set { content = text; updatedAt = System.currentTimeMillis() }
+                    "Downloaded ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(text)} proxies"
+                } catch (e: Exception) { "✗ Download failed: ${e.message}" }
+                busy = false
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Update subscription now") }
+    } else {
+        OutlinedTextField(
+            value = o.content,
+            onValueChange = { v -> set { content = v; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(v)) kind = "wireguard" } },
+            label = { Text(if (wg) "WireGuard config (.conf)" else "Clash config / links") },
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = {
+                val t = clipboard.getText()?.text.orEmpty()
+                if (t.isBlank()) status = "Clipboard is empty"
+                else { set { content = t; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(t)) kind = "wireguard" }; status = "Pasted" }
+            }, modifier = Modifier.weight(1f)) { Text("Paste") }
+            OutlinedButton(onClick = { fileLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Text("Open file") }
+        }
+    }
+
+    Dropdown("Proxy choice", o.mode, app.slipnet.tunnel.clash.ClashConfig.MODES, { app.slipnet.tunnel.clash.ClashConfig.modeLabel(it) }) { v -> set { mode = v } }
+    if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) {
+        Field("Proxy name", o.select, "exact name, or tap one in the test list") { v -> set { select = v } }
+    } else {
+        Field("Name filter (regex, optional)", o.filter, "e.g. DE|NL|Germany") { v -> set { filter = v } }
+    }
+    Field("Test URL", o.testUrl, "https://www.gstatic.com/generate_204") { v -> set { testUrl = v.trim() } }
+
+    OutlinedButton(enabled = !busy && (o.content.isNotBlank() || o.url.isNotBlank()), onClick = {
+        busy = true; results = emptyList(); status = "Loading proxies…"
+        scope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.slipnet.tunnel.clash.Clash.testAll(context, node, contentOverride = o.content.ifBlank { null },
+                    onProgress = { d, t -> status = "Testing $d / $t…" })
+            }
+            r.fold(
+                onSuccess = { list ->
+                    results = list
+                    val ok = list.count { it.delayMs != null }
+                    status = "$ok of ${list.size} proxies work" + (list.firstOrNull { it.delayMs != null }?.let { " · fastest ${it.name} (${it.delayMs} ms)" } ?: "")
+                },
+                onFailure = { status = "✗ ${it.message}" }
+            )
+            busy = false
+        }
+    }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Test all proxies")
+    }
+    status?.let { Hint(it) }
+    if (results.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+            for (r in results.take(200)) {
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT; select = r.name }
+                    }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        Text(r.type, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        r.delayMs?.let { "$it ms" } ?: "✗",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (r.delayMs != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+        Hint("Tap a proxy to use only that one.")
     }
 }

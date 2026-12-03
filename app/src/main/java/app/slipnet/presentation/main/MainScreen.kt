@@ -2,6 +2,8 @@ package app.slipnet.presentation.main
 
 import app.slipnet.domain.model.typeLabel
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.Hub
 
 import app.slipnet.BuildConfig
 import app.slipnet.domain.model.TunnelType
@@ -895,51 +897,6 @@ fun MainScreen(
                         val tileMod = Modifier.weight(1f)
                         AddMenuGridItem(
                             modifier = tileMod,
-                            icon = Icons.Default.Dns,
-                            title = "DNSTT",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile("dnstt")
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.VisibilityOff,
-                            title = "NoizDNS",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile(TunnelType.NOIZDNS.value)
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.Air,
-                            title = "VayDNS",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile(TunnelType.VAYDNS.value)
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.FlightTakeoff,
-                            title = "Soar",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile(TunnelType.SOAR.value)
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.Waves,
-                            title = "Slipstream",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile("slipstream")
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
                             icon = Icons.Default.Lock,
                             title = "SSH",
                             onClick = {
@@ -972,6 +929,24 @@ fun MainScreen(
                             onClick = {
                                 showAddMenu = false
                                 onNavigateToAddProfile("vless")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Hub,
+                            title = "Clash",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("clash")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.VpnKey,
+                            title = "WireGuard",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("wireguard")
                             }
                         )
                         AddMenuGridItem(

@@ -225,7 +225,17 @@ enum class TunnelType(val value: String, val displayName: String) {
     }
 }
 
+/** DNS tunnel types removed from Nilmah net (v2.5.6-bridge-scanner-19): kept only so old profiles still load. */
+val REMOVED_TUNNEL_TYPES = setOf(
+    TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH, TunnelType.DNSTT, TunnelType.DNSTT_SSH,
+    TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH, TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
+    TunnelType.SOAR, TunnelType.SOAR_SSH
+)
+
+fun TunnelType.isRemoved(): Boolean = this in REMOVED_TUNNEL_TYPES
+
 fun TunnelType.isAvailable(): Boolean = when (this) {
+    in REMOVED_TUNNEL_TYPES -> false
     TunnelType.SNOWFLAKE -> BuildConfig.INCLUDE_TOR
     TunnelType.NAIVE, TunnelType.NAIVE_SSH -> BuildConfig.INCLUDE_NAIVE
     else -> true
@@ -270,5 +280,10 @@ enum class DnsTransport(val value: String, val displayName: String) {
 
 /** Tunnel label for lists; MASQUE profiles ride on the V2Ray type internally. */
 val ServerProfile.typeLabel: String
-    get() = if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"masque\"")) "MASQUE (WARP)"
+    get() = if (tunnelType.isRemoved()) "${tunnelType.displayName} (removed)"
+    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"masque\"")) "MASQUE (WARP)"
+    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"aether\"")) "Aether (WARP)"
+    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"clash\"")) {
+        if (v2rayConfig.contains("kind\\\":\\\"wireguard") || v2rayConfig.contains("[Interface]")) "WireGuard" else "Clash"
+    }
     else tunnelType.displayName

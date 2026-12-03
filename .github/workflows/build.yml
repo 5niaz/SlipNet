@@ -166,6 +166,23 @@ jobs:
           cp /tmp/ae-arm64/LICENSES/aether-LICENSE.txt /tmp/ae-arm64/LICENSES/THIRD-PARTY-NOTICES.txt app/src/main/assets/licenses/aether/
           ls -la app/src/main/jniLibs/*/libaether.so
 
+      - name: Fetch Clash core (MetaCubeX/mihomo v1.19.34, GPL-3.0)
+        run: |
+          M=https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34
+          mkdir -p app/src/main/assets/licenses/mihomo
+          for t in arm64-v8:arm64-v8a:48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5 \
+                   armv7:armeabi-v7a:a4959825f5af98f5a60c7b6ab0d23e766d647d17795315e3ac57b5b5bed918e7 \
+                   amd64:x86_64:99ce9a0226e12c718e749436d7ae0f35300b6e19f757edd09994efd1eab5d2ff; do
+            src=$(echo $t | cut -d: -f1); abi=$(echo $t | cut -d: -f2); sum=$(echo $t | cut -d: -f3)
+            curl -fsSL -o /tmp/mh-$src.gz $M/mihomo-android-$src-v1.19.34.gz
+            echo "$sum  /tmp/mh-$src.gz" | sha256sum -c -
+            mkdir -p app/src/main/jniLibs/$abi
+            gunzip -c /tmp/mh-$src.gz > app/src/main/jniLibs/$abi/libmihomo.so
+            chmod +x app/src/main/jniLibs/$abi/libmihomo.so
+          done
+          curl -fsSL -o app/src/main/assets/licenses/mihomo/LICENSE https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.34/LICENSE
+          ls -la app/src/main/jniLibs/*/libmihomo.so
+
       - name: Build Full Release APK
         run: ./gradlew assembleFullRelease --no-daemon --stacktrace
 
@@ -203,6 +220,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0), chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

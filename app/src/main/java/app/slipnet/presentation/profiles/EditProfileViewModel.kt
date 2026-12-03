@@ -307,7 +307,7 @@ class EditProfileViewModel @Inject constructor(
 
     private val profileId: Long? = savedStateHandle.get<Long>("profileId")
     private val initialTypeArg: String? = savedStateHandle.get<String>("tunnelType")
-    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque" || initialTypeArg == "aether") TunnelType.VLESS
+    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque" || initialTypeArg == "aether" || initialTypeArg == "clash" || initialTypeArg == "wireguard") TunnelType.VLESS
         else initialTypeArg?.let { TunnelType.fromValue(it) } ?: TunnelType.DNSTT
 
     private val _uiState = MutableStateFlow(
@@ -319,6 +319,8 @@ class EditProfileViewModel @Inject constructor(
                 sni = app.slipnet.tunnel.masque.Masque.DEFAULT_SNI,
                 mode = app.slipnet.tunnel.masque.Masque.MODE_H2
             ) else if (initialTypeArg == "aether") app.slipnet.tunnel.aether.AetherConfig.newNode()
+            else if (initialTypeArg == "clash") app.slipnet.tunnel.clash.ClashConfig.newNode()
+            else if (initialTypeArg == "wireguard") app.slipnet.tunnel.clash.ClashConfig.newWireGuardNode()
             else app.slipnet.tunnel.v2ray.V2rayNode()
         )
     )

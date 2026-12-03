@@ -46,6 +46,7 @@ import app.slipnet.domain.model.PingResult
 import app.slipnet.domain.model.ServerProfile
 import app.slipnet.domain.model.TunnelType
 import app.slipnet.domain.model.isAvailable
+import app.slipnet.domain.model.isRemoved
 import app.slipnet.presentation.profiles.EditProfileViewModel
 import app.slipnet.presentation.theme.ConnectedGreen
 import app.slipnet.presentation.theme.ConnectingOrange
@@ -165,7 +166,7 @@ fun ProfileListItem(
                     if (!profile.tunnelType.isAvailable()) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Not available in Lite",
+                            text = if (profile.tunnelType.isRemoved()) "Removed" else "Not available in Lite",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier

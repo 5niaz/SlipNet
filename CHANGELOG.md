@@ -5,6 +5,20 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-19 — Clash (mihomo) + WireGuard/AmneziaWG; DNS tunnels removed
+
+**فارسی**
+- **حذف شد:** Slipstream، DNSTT، NoizDNS، VayDNS و Soar (و نسخه‌های + SSH آن‌ها) از منوی افزودن، ایمپورت، زنجیره‌ها و اتصال. پروفایل‌های قدیمی این نوع‌ها با برچسب «Removed» نمایش داده می‌شوند و فقط قابل حذف‌اند.
+- **اضافه شد: Clash** با هسته mihomo (Clash.Meta) نسخه 1.19.34: کانفیگ YAML کلش، لینک‌ها (vless، vmess، trojan، ss، ssr، hysteria، hysteria2، tuic، wireguard، anytls، …)، سابسکریپشن base64 یا لینک سابسکریپشن کلش (هر بار هنگام اتصال به‌روز می‌شود). انتخاب پروکسی: خودکار (سریع‌ترین)، Fallback، Load balance یا یک پروکسی مشخص، با فیلتر اسم. دکمه «Test all proxies» همه را واقعاً تست می‌کند و تاخیر هر کدام را نشان می‌دهد.
+- **اضافه شد: WireGuard و AmneziaWG**: فایل `.conf` را Paste یا باز کنید (پارامترهای Jc، Jmin، Jmax، S1 تا S4، H1 تا H4، I1 تا I5 پشتیبانی می‌شوند). چند Peer هم پشتیبانی می‌شود.
+- Clash و WireGuard در زنجیره‌ها در هر لایه قابل استفاده‌اند (از طریق dialer-proxy).
+
+**English**
+- Removed Slipstream, DNSTT, NoizDNS, VayDNS, Soar (+SSH variants) from the UI, import, chains and connect. Old profiles show "Removed".
+- Added Clash profiles on the mihomo core v1.19.34 (GPL-3.0, bundled unmodified as libmihomo.so): Clash YAML, share links, base64 or Clash subscription URLs (refreshed on connect), auto/fallback/load-balance/select, name filter, test all proxies.
+- Added WireGuard / AmneziaWG .conf import on the same core. Chainable at any layer.
+- Sandbox tests (mihomo linux-arm64, same generated config): Clash YAML, links, base64, select, chain via SOCKS upstream, WireGuard (Cloudflare WARP) and AmneziaWG params: all HTTP 204.
+
 ## v2.5.6-bridge-scanner-18 — Backup & restore
 
 **فارسی**
