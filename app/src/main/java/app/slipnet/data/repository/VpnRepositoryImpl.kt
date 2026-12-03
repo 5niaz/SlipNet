@@ -1144,6 +1144,7 @@ class VpnRepositoryImpl @Inject constructor(
             }
         }
         currentTunnelType = null
+        endUsageSession()
     }
 
     @Deprecated("Use startSlipstreamProxy() and startTun2Socks() instead for proper startup ordering")
@@ -1316,6 +1317,31 @@ class VpnRepositoryImpl @Inject constructor(
         _trafficStats.value = TrafficStats.EMPTY
     }
 
+    // ── Data usage (persistent) ──
+    private var uidBaseTx = -1L
+    private var uidBaseRx = -1L
+    private val usageDelta = app.slipnet.data.usage.CounterDelta()
+    private val usageStore by lazy { app.slipnet.data.usage.DataUsageStore.get(context) }
+
+    private fun recordUsage(sent: Long, received: Long) {
+        try {
+            val d = usageDelta.next(sent, received)
+            val st = _connectionState.value
+            val name = (st as? ConnectionState.Connected)?.let { it.chainName ?: it.profile.name }
+            usageStore.add(d, name)
+        } catch (e: Exception) {
+            Log.w(TAG, "usage record failed: ${e.message}")
+        }
+    }
+
+    /** Called when a connection ends: flush usage and restart counters. */
+    fun endUsageSession() {
+        try { usageStore.flush() } catch (_: Exception) {}
+        usageDelta.reset()
+        uidBaseTx = -1L
+        uidBaseRx = -1L
+    }
+
     fun refreshTrafficStats() {
         // For SOCKS-bridged tunnel types, use tunnel-level byte counters
         // instead of TUN-level stats (which include local retries/health checks)
@@ -1360,11 +1386,23 @@ class VpnRepositoryImpl @Inject constructor(
                 // TUN-level stats via HevSocks5Tunnel; in proxy-only mode
                 // Snowflake currently shows 0 bytes until Go-side counter
                 // exposure is added.
-                val stats = HevSocks5Tunnel.getStats() ?: return
-                sent = stats.txBytes
-                received = stats.rxBytes
-                pktSent = stats.txPackets
-                pktReceived = stats.rxPackets
+                val stats = HevSocks5Tunnel.getStats()
+                if (stats != null) {
+                    sent = stats.txBytes
+                    received = stats.rxBytes
+                    pktSent = stats.txPackets
+                    pktReceived = stats.rxPackets
+                } else {
+                    // Proxy-only mode (no TUN), e.g. V2Ray/MASQUE/Aether/Tor:
+                    // count this app's own network traffic since connect.
+                    val uid = android.os.Process.myUid()
+                    val tx = android.net.TrafficStats.getUidTxBytes(uid)
+                    val rx = android.net.TrafficStats.getUidRxBytes(uid)
+                    if (tx < 0 || rx < 0) return
+                    if (uidBaseTx < 0) { uidBaseTx = tx; uidBaseRx = rx }
+                    sent = (tx - uidBaseTx).coerceAtLeast(0)
+                    received = (rx - uidBaseRx).coerceAtLeast(0)
+                }
             }
         }
 
@@ -1383,6 +1421,8 @@ class VpnRepositoryImpl @Inject constructor(
         prevBytesSent = sent
         prevBytesReceived = received
         prevTimestamp = now
+
+        recordUsage(sent, received)
 
         _trafficStats.value = TrafficStats(
             bytesSent = sent,

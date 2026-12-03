@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -208,6 +209,7 @@ fun MainScreen(
     // Dialog/sheet state
     var showShareDialog by remember { mutableStateOf(false) }
     var showLogSheet by remember { mutableStateOf(false) }
+    var showDataUsage by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
@@ -466,6 +468,9 @@ fun MainScreen(
                             Icon(Icons.Default.BugReport, contentDescription = "Debug Logs")
                         }
                     }
+                    IconButton(onClick = { showDataUsage = true }) {
+                        Icon(Icons.Default.DataUsage, contentDescription = "Data usage")
+                    }
                     IconButton(onClick = { showShareDialog = true }) {
                         Icon(Icons.Default.Share, contentDescription = "Share App")
                     }
@@ -481,6 +486,13 @@ fun MainScreen(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Data usage") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showDataUsage = true
+                                }
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(if (uiState.isPingRunning) "Stop Real Ping" else "Real Ping")
@@ -1031,6 +1043,18 @@ fun MainScreen(
     // ── Dialogs ─────────────────────────────────────────────────────────
 
     // Debug log sheet
+    if (showDataUsage) {
+        val live = uiState.connectionState is ConnectionState.Connected
+        DataUsageDialog(
+            sessionUp = if (live) uiState.trafficStats.bytesSent else uiState.sessionTotalUpload,
+            sessionDown = if (live) uiState.trafficStats.bytesReceived else uiState.sessionTotalDownload,
+            uploadSpeed = uiState.uploadSpeed,
+            downloadSpeed = uiState.downloadSpeed,
+            isConnected = live,
+            onDismiss = { showDataUsage = false }
+        )
+    }
+
     if (showLogSheet) {
         DebugLogSheet(onDismiss = { showLogSheet = false })
     }

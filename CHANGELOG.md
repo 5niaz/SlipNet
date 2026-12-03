@@ -5,6 +5,20 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-17 — SOCKS5 / DoH finder + data usage
+
+**فارسی**
+- **جستجوگر SOCKS5**: در پروفایل SOCKS5 دکمه «Find SOCKS5 proxies (search + test)» اضافه شد. لیست‌های عمومی (monosans، TheSpeedX، hookzof، proxifly، vakhov، با mirror در jsDelivr) دانلود می‌شوند و هر پراکسی با یک درخواست واقعی HTTPS به Cloudflare از داخل خودش تست می‌شود. گواهی TLS بررسی می‌شود، پس پراکسی‌ای که ترافیک را دستکاری کند رد می‌شود. نتیجه: پینگ، IP و کشور خروجی. با «Use» در پروفایل می‌نشیند. تنظیمات: حداکثر تعداد تست، توقف بعد از N سالم، حذف کشورها (پیش‌فرض IR).
+- **جستجوگر DoH**: در بخش انتخاب سرور DoH (پروفایل DoH، DNSTT با انتقال DoH، و DNS سراسری) دکمه «Find DoH servers online» اضافه شد. سرورها از لیست DNSCrypt (`sdns://`) و ویکی curl جمع می‌شوند و هرکدام با کوئری واقعی RFC 8484 و یک تست فیلترینگ (جواب جعلی مثل 10.10.34.x برای سایت مسدود) بررسی می‌شوند. «Use» یا «Add all to list».
+- **مصرف دیتا**: آیکون و گزینه «Data usage» در صفحه اصلی: آپلود و دانلود این جلسه (زنده)، امروز، این ماه، کل، ۷ روز اخیر و به تفکیک هر پروفایل یا زنجیره، با دکمه Reset. در حالت proxy-only برای V2Ray، MASQUE، Aether و Tor هم حالا شمارش انجام می‌شود (ترافیک خود برنامه).
+- پراکسی‌های عمومی را غریبه‌ها اداره می‌کنند؛ فقط برای سایت‌های HTTPS و نه برای ورود به حساب یا بانک.
+
+**English**
+- SOCKS5 finder: downloads public SOCKS5 lists (jsDelivr mirror fallback) and tests each proxy end-to-end with a verified-TLS request to Cloudflare's trace, showing latency, exit IP and country; exclude-country filter; one tap to use.
+- DoH finder: collects DoH endpoints from the DNSCrypt resolver list (sdns:// stamps) and curl's DoH wiki; tests each with a real RFC 8484 query plus a censorship check (fake/private answers for a blocked domain). Use one or add all to the custom list.
+- Data usage screen: live session up/down, today, this month, all time, last 7 days and per profile/chain, persistent with reset. Proxy-only V2Ray/MASQUE/Aether/Tor now counted via the app's own traffic counters.
+- Sandbox test (JVM, same finder code): 435 DoH candidates → 96 of first 120 working; 7,055 SOCKS5 candidates → 76 of first 400 passed the TLS test. Not tested on a phone.
+
 ## v2.5.6-bridge-scanner-16 — v2rayNG-style sharing + Aether core
 
 **فارسی**

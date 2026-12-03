@@ -1343,6 +1343,29 @@ fun EditProfileScreen(
                     )
                 }
 
+                // SOCKS5 online finder
+                if (uiState.isSocks5) {
+                    var showSocksFinder by remember { mutableStateOf(false) }
+                    OutlinedButton(
+                        onClick = { showSocksFinder = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Find SOCKS5 proxies (search + test)")
+                    }
+                    if (showSocksFinder) {
+                        SocksFinderDialog(
+                            onDismiss = { showSocksFinder = false },
+                            onUse = { host, port ->
+                                viewModel.updateDomain(host)
+                                viewModel.updateSocks5ServerPort(port.toString())
+                                showSocksFinder = false
+                            }
+                        )
+                    }
+                }
+
                 // V2Ray (Xray) server editor
                 if (uiState.isVless) {
                     V2rayNodeEditor(
@@ -3228,6 +3251,31 @@ private fun DohServerSelector(
         Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text("Import List")
+    }
+
+    var showDohFinder by remember { mutableStateOf(false) }
+    OutlinedButton(
+        onClick = { showDohFinder = true },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Find DoH servers online (search + test)")
+    }
+    if (showDohFinder) {
+        DohFinderDialog(
+            onDismiss = { showDohFinder = false },
+            onUse = { url ->
+                onUrlChange(url)
+                showDohFinder = false
+            },
+            onAddAll = { urls ->
+                val existing = customDohUrls.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                val merged = (existing + urls).distinct()
+                onCustomDohUrlsChange(merged.joinToString("\n"))
+                showDohFinder = false
+            }
+        )
     }
 
     val presetUrls = remember { DOH_SERVERS.map { it.url }.toSet() }
