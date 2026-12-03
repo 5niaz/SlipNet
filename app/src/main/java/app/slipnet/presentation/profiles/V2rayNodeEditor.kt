@@ -537,6 +537,8 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<app.slipnet.tunnel.clash.Clash.ProxyResult>>(emptyList()) }
     var speeds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var tested by remember { mutableStateOf(false) }
+    var listErr by remember { mutableStateOf<String?>(null) }
     val wg = o.kind == "wireguard" || app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(o.content)
 
     val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -553,6 +555,32 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         }
     }
 
+    // Show the proxy list as soon as there is a source (no test needed)
+    androidx.compose.runtime.LaunchedEffect(o.content, wg) {
+        if (wg || o.content.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.slipnet.tunnel.clash.Clash.listProxies(context, node, contentOverride = o.content)
+        }
+        r.fold(
+            onSuccess = { l -> if (!busy) { results = l; tested = false; speeds = emptyMap() }; listErr = if (l.isEmpty()) "No proxies found in this source" else null },
+            onFailure = { listErr = "✗ ${it.message}" }
+        )
+    }
+    // A new subscription URL is downloaded right away
+    androidx.compose.runtime.LaunchedEffect(o.url) {
+        if (wg || !(o.url.startsWith("http://") || o.url.startsWith("https://"))) return@LaunchedEffect
+        if (o.content.isNotBlank() && o.updatedAt > 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(1200)
+        busy = true; status = "Downloading…"
+        status = try {
+            val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, o.userAgent) }
+            set { content = text; updatedAt = System.currentTimeMillis() }
+            "Subscription downloaded · loading proxy list…"
+        } catch (e: Exception) { "✗ Download failed: ${e.message}" }
+        busy = false
+    }
+
     Hint(if (wg) "WireGuard / AmneziaWG: paste or open a .conf file (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5 are supported)."
         else "Clash (mihomo) core: paste a Clash YAML config, share links (vless, vmess, trojan, ss, ssr, hysteria, hysteria2, tuic, wireguard, anytls, ...), a base64 subscription, or use a subscription URL.")
 
@@ -566,14 +594,14 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         Field("Subscription URL", o.url, "https://...") { v -> set { url = v.trim() } }
         Field("User-Agent", o.userAgent, "clash.meta") { v -> set { userAgent = v } }
         if (o.updatedAt > 0) Hint("Last update: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(o.updatedAt)) +
-            " · ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(o.content)} proxies. The app refreshes it on every connect.")
+            " · ${if (results.isNotEmpty()) results.size else app.slipnet.tunnel.clash.ClashConfig.proxyCount(o.content)} proxies. The app refreshes it on every connect.")
         OutlinedButton(enabled = !busy && o.url.isNotBlank(), onClick = {
             busy = true; status = "Downloading…"
             scope.launch {
                 status = try {
                     val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, o.userAgent) }
                     set { content = text; updatedAt = System.currentTimeMillis() }
-                    "Downloaded ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(text)} proxies"
+                    "Subscription downloaded · loading proxy list…"
                 } catch (e: Exception) { "✗ Download failed: ${e.message}" }
                 busy = false
             }
@@ -598,7 +626,12 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
 
     Dropdown("Proxy choice", o.mode, app.slipnet.tunnel.clash.ClashConfig.MODES, { app.slipnet.tunnel.clash.ClashConfig.modeLabel(it) }) { v -> set { mode = v } }
     if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) {
-        Field("Proxy name", o.select, "exact name, or tap one in the test list") { v -> set { select = v } }
+        if (results.isNotEmpty()) {
+            Dropdown("Proxy", o.select.ifBlank { results.first().name }, results.map { it.name }) { v -> set { select = v } }
+            if (o.select.isBlank()) androidx.compose.runtime.SideEffect { set { select = results.first().name } }
+        } else {
+            Field("Proxy name", o.select, "exact name, or tap one in the list") { v -> set { select = v } }
+        }
     } else {
         Field("Name filter (regex, optional)", o.filter, "e.g. DE|NL|Germany") { v -> set { filter = v } }
     }
@@ -613,7 +646,7 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
             }
             r.fold(
                 onSuccess = { list ->
-                    results = list
+                    results = list; tested = true
                     val ok = list.count { it.delayMs != null }
                     status = "$ok of ${list.size} proxies work" + (list.firstOrNull { it.delayMs != null }?.let { " · fastest ${it.name} (${it.delayMs} ms)" } ?: "")
                 },
@@ -627,6 +660,7 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         Text("Test all proxies")
     }
     status?.let { Hint(it) }
+    if (!busy) listErr?.let { Hint(it) }
     val working = results.filter { it.delayMs != null }
     if (working.isNotEmpty() && !busy) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -673,15 +707,17 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
                     speeds[r.name]?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
                     }
+                    if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT && o.select == r.name)
+                        Text("✓ ", color = MaterialTheme.colorScheme.primary)
                     Text(
-                        r.delayMs?.let { "$it ms" } ?: "✗",
+                        r.delayMs?.let { "$it ms" } ?: if (tested) "✗" else "—",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (r.delayMs != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                     )
                 }
             }
         }
-        Hint("Tap a proxy to use only that one.")
+        Hint("${results.size} proxies. Tap one to use only that one" + if (tested) "." else ", or test them all to see which work.")
     }
     if (wg) WireGuardScanner(node, o, ::set)
 }

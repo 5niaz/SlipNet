@@ -185,6 +185,18 @@ object Clash {
      * Load a profile's proxies and test each one (real HTTP request through it).
      * [onResult] is called as results arrive. Returns all results, fastest first.
      */
+    /** Proxy names and types as mihomo reads them from the source (no testing). */
+    fun listProxies(context: Context, node: V2rayNode, contentOverride: String? = null): Result<List<ProxyResult>> {
+        val inst = Instance("list")
+        val r = inst.start(context, node, "127.0.0.1", freePort(), null, inspect = true, contentOverride = contentOverride)
+        if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)
+        try {
+            val prov = inst.api("/providers/proxies/sub") ?: return Result.failure(RuntimeException("Cannot read proxies"))
+            val arr = prov.optJSONArray("proxies") ?: return Result.success(emptyList())
+            return Result.success((0 until arr.length()).map { arr.getJSONObject(it) }.map { ProxyResult(it.optString("name"), it.optString("type"), null) })
+        } finally { inst.stop() }
+    }
+
     fun testAll(
         context: Context, node: V2rayNode, contentOverride: String? = null,
         timeoutMs: Int = 6000, concurrency: Int = 16, cancel: () -> Boolean = { false },

@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-22 — Clash proxy list
+
+**فارسی**
+- لیست پروکسی‌های Clash حالا بدون تست نشان داده می‌شود: بعد از وارد کردن لینک سابسکرایب، خودکار دانلود می‌شود و لیست با نام و نوع هر پروکسی می‌آید (بیس۶۴، YAML و لینک‌ها؛ با خود mihomo خوانده می‌شود).
+- در حالت «Select one» یک لیست کشویی از نام پروکسی‌ها هست؛ پروکسی انتخاب‌شده با ✓ مشخص است.
+
+**English**
+- Clash proxy list shows without testing: a subscription URL is downloaded automatically and mihomo's own parse lists every proxy (name + type).
+- "Select one" mode has a dropdown of proxy names; the chosen proxy is marked ✓. Untested proxies show "—".
+
 ## v2.5.6-bridge-scanner-21 — Clash/WireGuard fix
 
 **فارسی**
