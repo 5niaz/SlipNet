@@ -324,6 +324,197 @@ object ClashConfig {
         return Regex("""(?<!\\)((?:\\\\)*)\\/""").replace(json) { it.groupValues[1] + "/" }
     }
 
+
+    // ── Local proxy list (no core needed) ──────────────────────────────
+
+    data class Entry(val name: String, val type: String, val server: String, val port: Int)
+
+    /** What kind of source the text is, for the editor's status line. */
+    fun sourceFormat(text: String): String {
+        val t = text.trim()
+        return when {
+            t.isBlank() -> "empty"
+            isWireGuardConf(t) -> "WireGuard"
+            isClashYaml(t) || Regex("(?m)^proxies\\s*:").containsMatchIn(t) -> "Clash YAML"
+            t.contains("://") -> "share links"
+            decodeBase64(t)?.contains("://") == true -> "base64 subscription"
+            t.startsWith("<") -> "HTML page (not a subscription)"
+            else -> "unknown"
+        }
+    }
+
+    /**
+     * Proxy names as mihomo will name them, read straight from the source:
+     * Clash YAML (block or flow style), share links, base64 subscriptions and
+     * WireGuard confs. Names of links follow mihomo's uniqueName ("x", "x-01").
+     */
+    fun entries(text: String, remark: String = "WireGuard"): List<Entry> {
+        var t = text.trim().removePrefix("\uFEFF")
+        if (t.isBlank()) return emptyList()
+        if (isWireGuardConf(t)) {
+            return splitWgConfs(t).mapIndexed { i, b ->
+                val n = remark.ifBlank { "WireGuard" }.let { if (i == 0) it else "$it ${i + 1}" }
+                val ep = Regex("(?im)^\\s*Endpoint\\s*=\\s*(\\S+)").find(b)?.groupValues?.get(1).orEmpty()
+                Entry(n, if (isAmnezia(b)) "amneziawg" else "wireguard", ep.substringBeforeLast(':'), ep.substringAfterLast(':').toIntOrNull() ?: 0)
+            }
+        }
+        if (Regex("(?m)^proxies\\s*:").containsMatchIn(t)) return yamlEntries(t)
+        if (!t.contains("://")) decodeBase64(t)?.let { if (it.contains("://")) t = it }
+        val names = HashMap<String, Int>()
+        val out = ArrayList<Entry>()
+        for (raw in t.lines()) {
+            val line = raw.trim()
+            if (!line.contains("://")) continue
+            linkEntry(line)?.let { e -> out += e.copy(name = uniqueName(names, e.name)) }
+        }
+        return out
+    }
+
+
+    /** The source without its [index]-th proxy (mihomo's order), or null when it can't be removed. */
+    fun dropProxy(text: String, index: Int): String? {
+        var t = text.trim().removePrefix("\uFEFF")
+        if (isWireGuardConf(t)) return null
+        if (Regex("(?m)^proxies\\s*:").containsMatchIn(t)) {
+            val lines = t.lines().toMutableList()
+            val start = lines.indexOfFirst { Regex("^proxies\\s*:").containsMatchIn(it) }
+            var itemIndent = -1; var n = -1; var from = -1; var to = lines.size
+            for (i in start + 1 until lines.size) {
+                val l = lines[i]
+                if (l.isBlank() || l.trimStart().startsWith("#")) continue
+                val ind = l.length - l.trimStart().length
+                val tr = l.trim()
+                if (ind == 0 && !tr.startsWith("-")) { to = i; break }
+                if ((tr.startsWith("- ") || tr == "-") && (itemIndent < 0 || ind == itemIndent)) {
+                    if (itemIndent < 0) itemIndent = ind
+                    n++
+                    if (n == index) from = i else if (n == index + 1) { to = i; break }
+                }
+            }
+            if (from < 0) return null
+            for (i in to - 1 downTo from) lines.removeAt(i)
+            return lines.joinToString("\n")
+        }
+        if (!t.contains("://")) decodeBase64(t)?.let { if (it.contains("://")) t = it }
+        var n = -1
+        val out = ArrayList<String>(); var removed = false
+        for (raw in t.lines()) {
+            val line = raw.trim()
+            if (line.contains("://") && linkEntry(line) != null) {
+                n++
+                if (n == index) { removed = true; continue }
+            }
+            out += raw
+        }
+        return if (removed) out.joinToString("\n") else null
+    }
+
+    private val LINK_SCHEMES = setOf("hysteria", "hysteria2", "hy2", "tuic", "trojan", "vless", "vmess", "ss", "ssr",
+        "socks", "socks5", "socks5h", "http", "https", "anytls", "mierus")
+
+    /** Go's url.PathUnescape: %XX only, "+" stays. */
+    private fun pathUnescape(s: String): String = try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (_: Exception) { s }
+
+    private fun uniqueName(names: HashMap<String, Int>, name: String): String {
+        val idx = names[name]
+        return if (idx != null) { names[name] = idx + 1; String.format(java.util.Locale.US, "%s-%02d", name, idx + 1) }
+        else { names[name] = 0; name }
+    }
+
+    fun decodeBase64(s: String): String? {
+        val c = s.filterNot { it.isWhitespace() }
+        if (c.isEmpty() || !c.all { it.isLetterOrDigit() || it in "+/=_-" }) return null
+        val norm = c.replace('-', '+').replace('_', '/').trimEnd('=').let { it + "=".repeat((4 - it.length % 4) % 4) }
+        return try { String(java.util.Base64.getDecoder().decode(norm), Charsets.UTF_8) } catch (_: Exception) { null }
+    }
+
+    private fun linkEntry(line: String): Entry? {
+        val scheme = line.substringBefore("://").lowercase()
+        // Only the schemes mihomo's link converter reads; others it skips.
+        if (scheme !in LINK_SCHEMES) return null
+        if (scheme == "ssr") {
+            val d = decodeBase64(line.substringAfter("://")) ?: return null
+            val parts = d.substringBefore("/?").split(':')
+            val rem = Regex("[?&]remarks=([^&]*)").find(d)?.groupValues?.get(1)?.let { decodeBase64(it) }.orEmpty()
+            return Entry(rem, "ssr", parts.getOrElse(0) { "" }, parts.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+        if (scheme == "vmess") {
+            val j = decodeBase64(line.substringAfter("://").substringBefore('#'))?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+            if (j != null) return Entry(j.optString("ps"), "vmess", j.optString("add"), j.optString("port").toIntOrNull() ?: j.optInt("port"))
+        }
+        val frag = line.substringAfter('#', "")
+        var body = line.substringAfter("://").substringBefore('#').substringBefore('?')
+        if (scheme == "ss" && !body.contains('@')) decodeBase64(body.substringBefore('/'))?.let { body = it }
+        val hostPort = body.substringAfterLast('@').substringBefore('/')
+        val host = if (hostPort.startsWith("[")) hostPort.substringAfter('[').substringBefore(']') else hostPort.substringBeforeLast(':')
+        val port = hostPort.substringAfterLast(':').toIntOrNull() ?: 0
+        val type = when (scheme) { "hy2", "hysteria2" -> "hysteria2"; "wg" -> "wireguard"; "socks", "socks5" -> "socks5"; "https" -> "http"; else -> scheme }
+        return Entry(pathUnescape(frag), type, host, port)
+    }
+
+    private fun unquote(v: String): String {
+        val x = v.trim()
+        return if (x.length >= 2 && ((x[0] == '"' && x.last() == '"') || (x[0] == '\'' && x.last() == '\''))) x.substring(1, x.length - 1) else x.substringBefore(" #").trim()
+    }
+
+    /** Top-level key: value pairs of a YAML flow map "{a: 1, b: "x, y"}". */
+    private fun flowMap(s: String): Map<String, String> {
+        val inner = s.trim().removePrefix("{").removeSuffix("}")
+        val out = HashMap<String, String>()
+        var depth = 0; var q: Char? = null; val cur = StringBuilder(); val parts = ArrayList<String>()
+        for (ch in inner) {
+            when {
+                q != null -> { cur.append(ch); if (ch == q) q = null }
+                ch == '"' || ch == '\'' -> { q = ch; cur.append(ch) }
+                ch == '{' || ch == '[' -> { depth++; cur.append(ch) }
+                ch == '}' || ch == ']' -> { depth--; cur.append(ch) }
+                ch == ',' && depth == 0 -> { parts += cur.toString(); cur.clear() }
+                else -> cur.append(ch)
+            }
+        }
+        parts += cur.toString()
+        for (p in parts) {
+            val i = p.indexOf(':'); if (i <= 0) continue
+            out.putIfAbsent(unquote(p.substring(0, i)), unquote(p.substring(i + 1)))
+        }
+        return out
+    }
+
+    private fun yamlEntries(t: String): List<Entry> {
+        val lines = t.lines()
+        val start = lines.indexOfFirst { Regex("^proxies\\s*:").containsMatchIn(it) }
+        if (start < 0) return emptyList()
+        val out = ArrayList<Entry>()
+        var cur: HashMap<String, String>? = null
+        var itemIndent = -1
+        fun flush() { cur?.let { m -> m["name"]?.let { out += Entry(it, m["type"].orEmpty(), m["server"].orEmpty(), m["port"]?.toIntOrNull() ?: 0) } }; cur = null }
+        for (i in start + 1 until lines.size) {
+            val l = lines[i]
+            if (l.isBlank() || l.trimStart().startsWith("#")) continue
+            val ind = l.length - l.trimStart().length
+            val tr = l.trim()
+            if (ind == 0 && !tr.startsWith("-")) break   // next top-level key
+            if (tr.startsWith("- ") || tr == "-") {
+                if (itemIndent < 0) itemIndent = ind
+                if (ind == itemIndent) {
+                    flush()
+                    val rest = tr.removePrefix("-").trim()
+                    if (rest.startsWith("{")) { cur = HashMap(flowMap(rest)); flush() }
+                    else { cur = HashMap(); val k = rest.substringBefore(':', ""); if (k.isNotBlank()) cur!![unquote(k)] = unquote(rest.substringAfter(':')) }
+                    continue
+                }
+            }
+            val c = cur ?: continue
+            // only the item's own keys (one level deeper than "- ")
+            if (ind == itemIndent + 2 && tr.contains(':')) {
+                val k = unquote(tr.substringBefore(':'))
+                if (k !in c) c[k] = unquote(tr.substringAfter(':'))
+            }
+        }
+        flush()
+        return out
+    }
+
     // ── Scanners ─────────────────────────────────────────────────────────
 
     const val WARP_PUBLIC_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="

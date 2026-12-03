@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  * bundled unmodified as libmihomo.so, with a config from [ClashConfig.buildRuntime].
  */
 object Clash {
+    private val BAD_PROXY = Regex("proxy provider sub error: proxy (\\d+) error: (.*?)\"?$")
     private const val TAG = "Clash"
     private const val BINARY = "libmihomo.so"
     const val VERSION = "1.19.34"
@@ -95,8 +96,34 @@ object Clash {
             stop()
             if (!isAvailable(context)) return Result.failure(RuntimeException("Clash core is not in this build for this CPU"))
             val o = ClashConfig.options(node)
-            val content = contentOverride ?: try { resolveContent(node).first } catch (e: Exception) { return Result.failure(e) }
+            var content = contentOverride ?: try { resolveContent(node).first } catch (e: Exception) { return Result.failure(e) }
             if (content.isBlank()) return Result.failure(RuntimeException("No proxies in this profile"))
+            skipped.clear()
+            // mihomo rejects the whole provider when one proxy is invalid
+            // ("proxy 3 error: ..."): drop that proxy and start again.
+            var last: Result<Unit> = Result.failure(RuntimeException("core did not start"))
+            repeat(40) {
+                last = startWith(context, node, o, content, listenHost, listenPort, upstream, inspect, pinned, onLine)
+                if (last.isSuccess) return last
+                val m = log.firstNotNullOfOrNull { BAD_PROXY.find(it) } ?: return last
+                val idx = m.groupValues[1].toInt()
+                val name = ClashConfig.entries(content, node.remark).getOrNull(idx)?.name ?: "#$idx"
+                val dropped = ClashConfig.dropProxy(content, idx) ?: return last
+                skipped += "$name (${m.groupValues[2].take(60)})"
+                Log.w(TAG, "Skipping invalid proxy $idx: ${m.groupValues[2]}")
+                content = dropped
+            }
+            return last
+        }
+
+        /** Proxies left out because mihomo rejected them, with the reason. */
+        val skipped = CopyOnWriteArrayList<String>()
+
+        private fun startWith(
+            context: Context, node: V2rayNode, o: ClashConfig.Options, content: String, listenHost: String, listenPort: Int,
+            upstream: XrayConfigBuilder.Upstream?, inspect: Boolean, pinned: Map<String, Int>, onLine: (String) -> Unit
+        ): Result<Unit> {
+            log.clear(); lastError = null
             val dir = workDir(context, name)
             val provider = File(dir, "proxies.yaml")
             provider.writeText(ClashConfig.yamlSafe(ClashConfig.providerContent(content, node.remark)))
@@ -114,7 +141,7 @@ object Clash {
             pb.environment()["SAFE_PATHS"] = dir.absolutePath
             val proc = try { pb.start() } catch (e: Exception) { return Result.failure(e) }
             process = proc
-            Thread({
+            val reader = Thread({
                 try {
                     val r = BufferedReader(InputStreamReader(proc.inputStream))
                     while (true) {
@@ -135,6 +162,7 @@ object Clash {
                 if (g != null) {
                     val all = g.optJSONArray("all")
                     if (all == null || all.length() == 0) {
+                        Thread.sleep(300)
                         stop()
                         return Result.failure(RuntimeException(
                             if (o.mode == ClashConfig.MODE_SELECT && o.select.isNotBlank()) "Proxy \"${o.select}\" is not in this config"
@@ -149,6 +177,7 @@ object Clash {
                 }
                 Thread.sleep(150)
             }
+            if (!proc.isAlive) try { reader.join(1500) } catch (_: Exception) {}
             val err = if (proc.isAlive) "core started but its controller did not answer" + (lastError?.let { " ($it)" } ?: "")
                 else lastError ?: log.lastOrNull { it.isNotBlank() } ?: "core did not start"
             stop()
@@ -203,11 +232,13 @@ object Clash {
         timeoutMs: Int = 6000, concurrency: Int = 16, cancel: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onResult: (ProxyResult) -> Unit = {},
-        instanceName: String = "test"
+        instanceName: String = "test",
+        onSkipped: (List<String>) -> Unit = {}
     ): Result<List<ProxyResult>> {
         val inst = Instance(instanceName)
         val lp = freePort()
         val r = inst.start(context, node, "127.0.0.1", lp, null, inspect = true, contentOverride = contentOverride)
+        onSkipped(inst.skipped.toList())
         if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)
         try {
             val prov = inst.api("/providers/proxies/sub") ?: return Result.failure(RuntimeException("Cannot read proxies"))

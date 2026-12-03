@@ -5,6 +5,18 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-25 — new Clash proxy list
+
+**فارسی**
+- نمایش کانفیگ‌های Clash کاملاً عوض شد: لیست حالا مستقیم از خود ساب/فایل خوانده می‌شود (YAML، لینک‌ها، بیس۶۴، ssr، vmess) و دیگر به بالا آمدن هسته وابسته نیست. کارت «Proxies (N)» با Auto و همه پروکسی‌ها (نام، نوع، سرور)، جستجو و انتخاب با یک لمس.
+- علت اصلی خالی ماندن لیست ساب پیدا شد: mihomo اگر حتی یک کانفیگ ساب خراب باشد (مثلاً کلید Reality نامعتبر) کل ساب را رد می‌کند. حالا کانفیگ خراب خودکار کنار گذاشته می‌شود و بقیه کار می‌کنند (در تست، اتصال و پینگ)؛ اسم کنارگذاشته‌ها نشان داده می‌شود.
+- دانلود ساب: اگر جواب پنل پروکسی نداشت با User-Agent دیگر (v2rayNG، ClashForAndroid) دوباره امتحان می‌شود و حجم، قالب و تعداد نشان داده می‌شود.
+
+**English**
+- Clash proxy list rewritten: parsed locally from the source (YAML block/flow, share links, base64, ssr, vmess), names identical to mihomo's (uniqueName, PathUnescape); "Proxies (N)" card with Auto + radio rows, search, delays/speeds merged after tests.
+- Root cause of empty subscription lists: mihomo rejects the whole provider when one proxy is invalid ("proxy N error"). Clash.Instance.start now drops that proxy (ClashConfig.dropProxy) and restarts, up to 40 times; skipped proxies are reported.
+- Subscription download retries with other User-Agents when the answer has no proxies; shows size, format and count.
+
 ## v2.5.6-bridge-scanner-24 — Clash server picker, real ping
 
 **فارسی**

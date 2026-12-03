@@ -521,26 +521,58 @@ private fun AetherSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> U
 }
 
 
-/** Clash (mihomo) profile: source, proxy choice and a real test of every proxy. */
+/** Clash (mihomo) profile: source, the proxy list (read locally), choice and real tests. */
 @Composable
 private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val o = app.slipnet.tunnel.clash.ClashConfig.options(node)
+    val cc = app.slipnet.tunnel.clash.ClashConfig
+    val latest by androidx.compose.runtime.rememberUpdatedState(node)
+    val o = cc.options(node)
     fun set(change: app.slipnet.tunnel.clash.ClashConfig.Options.() -> Unit) {
-        val n = o.copy().apply(change)
-        upd { customJson = app.slipnet.tunnel.clash.ClashConfig.toJson(n) }
+        val n = cc.options(latest).copy().apply(change)
+        upd { customJson = cc.toJson(n) }
     }
     var useUrl by remember { mutableStateOf(o.url.isNotBlank()) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<app.slipnet.tunnel.clash.Clash.ProxyResult>>(emptyList()) }
-    var speeds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var subInfo by remember { mutableStateOf<String?>(null) }
+    var delays by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var tested by remember { mutableStateOf(false) }
-    var listErr by remember { mutableStateOf<String?>(null) }
-    var listing by remember { mutableStateOf(false) }
-    val wg = o.kind == "wireguard" || app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(o.content)
+    var skipped by remember { mutableStateOf<List<String>>(emptyList()) }
+    var speeds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var query by remember { mutableStateOf("") }
+    val wg = o.kind == "wireguard" || cc.isWireGuardConf(o.content)
+    val entries = remember(o.content, node.remark) { try { cc.entries(o.content, node.remark) } catch (_: Exception) { emptyList() } }
+    val format = remember(o.content) { cc.sourceFormat(o.content) }
+
+    /** Download the subscription; if the panel's answer has no proxies, try a v2ray user agent. */
+    suspend fun downloadSub(url: String, ua: String): String {
+        busy = true; status = "Downloading subscription…"
+        try {
+            val agents = listOf(ua.ifBlank { "clash.meta" }, "v2rayNG/1.10", "ClashForAndroid/2.5.12").distinct()
+            var lastText = ""; var lastErr: Exception? = null
+            for (agent in agents) {
+                try {
+                    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(url, agent) }
+                    lastText = text
+                    val n = cc.entries(text).size
+                    if (n > 0) {
+                        set { content = text; updatedAt = System.currentTimeMillis() }
+                        delays = emptyMap(); tested = false; skipped = emptyList()
+                        subInfo = "${text.length / 1024 + 1} KB · ${cc.sourceFormat(text)} · $n proxies (User-Agent $agent)"
+                        return "Subscription updated: $n proxies"
+                    }
+                } catch (e: Exception) { lastErr = e }
+            }
+            if (lastText.isNotBlank()) {
+                subInfo = "Answer had no proxies (${cc.sourceFormat(lastText)}): " + lastText.take(120).replace('\n', ' ')
+                return "✗ The subscription answered but no proxies were found in it"
+            }
+            return "✗ Download failed: ${lastErr?.message ?: "unknown error"}"
+        } finally { busy = false }
+    }
 
     val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -549,43 +581,23 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
             val text = try { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (_: Exception) { null }
             if (text.isNullOrBlank()) status = "Cannot read the file"
             else {
-                set { content = text; url = "" ; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(text)) kind = "wireguard" }
-                useUrl = false
-                status = "Loaded ${app.slipnet.tunnel.clash.ClashConfig.proxyCount(text)} proxies from file"
+                set { content = text; url = ""; if (cc.isWireGuardConf(text)) kind = "wireguard" }
+                useUrl = false; delays = emptyMap(); tested = false
+                status = "Loaded ${cc.entries(text, node.remark).size} proxies from file"
             }
         }
     }
 
-    // Show the proxy list as soon as there is a source (no test needed)
-    androidx.compose.runtime.LaunchedEffect(o.content, wg) {
-        if (wg || o.content.isBlank()) return@LaunchedEffect
-        kotlinx.coroutines.delay(700)
-        listing = true
-        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            app.slipnet.tunnel.clash.Clash.listProxies(context, node, contentOverride = o.content)
-        }
-        r.fold(
-            onSuccess = { l -> if (!busy) { results = l; tested = false; speeds = emptyMap() }; listErr = if (l.isEmpty()) "No proxies found in this source" else null },
-            onFailure = { listErr = "✗ Proxy list: ${it.message}" }
-        )
-        listing = false
-    }
     // A new subscription URL is downloaded right away
     androidx.compose.runtime.LaunchedEffect(o.url) {
         if (wg || !(o.url.startsWith("http://") || o.url.startsWith("https://"))) return@LaunchedEffect
         if (o.content.isNotBlank() && o.updatedAt > 0) return@LaunchedEffect
         kotlinx.coroutines.delay(1200)
-        busy = true; status = "Downloading…"
-        status = try {
-            val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, o.userAgent) }
-            set { content = text; updatedAt = System.currentTimeMillis() }
-            "Subscription downloaded · loading proxy list…"
-        } catch (e: Exception) { "✗ Download failed: ${e.message}" }
-        busy = false
+        status = downloadSub(o.url, o.userAgent)
     }
 
     Hint(if (wg) "WireGuard / AmneziaWG: paste or open a .conf file (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5 are supported)."
-        else "Clash (mihomo) core: paste a Clash YAML config, share links (vless, vmess, trojan, ss, ssr, hysteria, hysteria2, tuic, wireguard, anytls, ...), a base64 subscription, or use a subscription URL.")
+        else "Clash (mihomo) core: paste a Clash YAML config, share links (vless, vmess, trojan, ss, ssr, hysteria, hysteria2, tuic, anytls, ...), a base64 subscription, or use a subscription URL.")
 
     if (!wg) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -594,67 +606,86 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         }
     }
     if (useUrl && !wg) {
-        Field("Subscription URL", o.url, "https://...") { v -> set { url = v.trim() } }
+        Field("Subscription URL", o.url, "https://...") { v -> set { url = v.trim(); updatedAt = 0 } }
         Field("User-Agent", o.userAgent, "clash.meta") { v -> set { userAgent = v } }
-        if (o.updatedAt > 0) Hint("Last update: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(o.updatedAt)) +
-            " · ${if (results.isNotEmpty()) results.size else app.slipnet.tunnel.clash.ClashConfig.proxyCount(o.content)} proxies. The app refreshes it on every connect.")
         OutlinedButton(enabled = !busy && o.url.isNotBlank(), onClick = {
-            busy = true; status = "Downloading…"
-            scope.launch {
-                status = try {
-                    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, o.userAgent) }
-                    set { content = text; updatedAt = System.currentTimeMillis() }
-                    "Subscription downloaded · loading proxy list…"
-                } catch (e: Exception) { "✗ Download failed: ${e.message}" }
-                busy = false
-            }
+            scope.launch { status = downloadSub(o.url, o.userAgent) }
         }, modifier = Modifier.fillMaxWidth()) { Text("Update subscription now") }
+        subInfo?.let { Hint(it) }
+        if (subInfo == null && o.updatedAt > 0) Hint("Last update: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(o.updatedAt)) +
+            ". The app refreshes it on every connect.")
     } else {
         OutlinedTextField(
             value = o.content,
-            onValueChange = { v -> set { content = v; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(v)) kind = "wireguard" } },
+            onValueChange = { v -> set { content = v; if (cc.isWireGuardConf(v)) kind = "wireguard" } },
             label = { Text(if (wg) "WireGuard config (.conf)" else "Clash config / links") },
             textStyle = TextStyle(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = {
                 val t = clipboard.getText()?.text.orEmpty()
                 if (t.isBlank()) status = "Clipboard is empty"
-                else { set { content = t; if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(t)) kind = "wireguard" }; status = "Pasted" }
+                else { set { content = t; if (cc.isWireGuardConf(t)) kind = "wireguard" }; delays = emptyMap(); tested = false; status = "Pasted" }
             }, modifier = Modifier.weight(1f)) { Text("Paste") }
             OutlinedButton(onClick = { fileLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Text("Open file") }
         }
     }
 
-    if (!wg && results.isNotEmpty()) {
-        val autoLabel = "⚡ Auto (fastest)"
-        val cur = if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT && o.select.isNotBlank()) o.select else autoLabel
-        Dropdown("Server (${results.size} proxies)", cur, listOf(autoLabel) + results.map { it.name }) { v ->
-            if (v == autoLabel) set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_AUTO; select = "" }
-            else set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT; select = v }
+    // ── Proxy list, read straight from the source (no core needed) ──
+    if (!wg) {
+        Section("Proxies (${entries.size})") {
+            if (entries.isEmpty()) {
+                Hint(when {
+                    o.content.isBlank() && useUrl -> if (busy) "Downloading…" else "Enter the subscription URL; it is downloaded automatically."
+                    o.content.isBlank() -> "Paste links / YAML or open a file."
+                    else -> "No proxies found in this source ($format)."
+                })
+            } else {
+                Hint("Source: $format. Tap a proxy to use only that one, or Auto to pick the fastest.")
+                if (entries.size > 10) Field("Search", query, "name, type or server") { query = it }
+                val autoOn = o.mode != cc.MODE_SELECT || o.select.isBlank()
+                ProxyRow("⚡ Auto (fastest)", "picks the fastest working proxy", null, autoOn) {
+                    set { mode = cc.MODE_AUTO; select = "" }
+                }
+                val q = query.trim().lowercase()
+                var shown = entries.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.type.contains(q) || it.server.lowercase().contains(q) }
+                if (tested) shown = shown.sortedWith(compareBy({ delays[it.name] == null }, { delays[it.name] ?: Int.MAX_VALUE }))
+                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    for (e in shown.take(300)) {
+                        val d = delays[e.name]
+                        val right = when {
+                            speeds[e.name] != null -> speeds[e.name]!! + (d?.let { " · $it ms" } ?: "")
+                            d != null -> "$d ms"
+                            tested -> "✗"
+                            else -> ""
+                        }
+                        ProxyRow(e.name.ifBlank { "(no name)" }, e.type + (if (e.server.isNotBlank()) " · ${e.server}:${e.port}" else ""),
+                            right.ifBlank { null }, !autoOn && o.select == e.name, failed = tested && d == null) {
+                            set { mode = cc.MODE_SELECT; select = e.name }
+                        }
+                    }
+                }
+                if (shown.size > 300) Hint("Showing 300 of ${shown.size}; use Search.")
+            }
         }
-    } else if (!wg && listing) {
-        Hint("Loading proxy list…")
     }
-    Dropdown("Proxy choice", o.mode, app.slipnet.tunnel.clash.ClashConfig.MODES, { app.slipnet.tunnel.clash.ClashConfig.modeLabel(it) }) { v -> set { mode = v } }
-    if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) {
-        if (results.isEmpty()) Field("Proxy name", o.select, "exact name, or pick one from the list") { v -> set { select = v } }
-    } else {
-        Field("Name filter (regex, optional)", o.filter, "e.g. DE|NL|Germany") { v -> set { filter = v } }
-    }
+
+    Dropdown("Proxy choice", o.mode, cc.MODES, { cc.modeLabel(it) }) { v -> set { mode = v } }
+    if (o.mode != cc.MODE_SELECT) Field("Name filter (regex, optional)", o.filter, "e.g. DE|NL|Germany") { v -> set { filter = v } }
     Field("Test URL", o.testUrl, "https://www.gstatic.com/generate_204") { v -> set { testUrl = v.trim() } }
 
     OutlinedButton(enabled = !busy && (o.content.isNotBlank() || o.url.isNotBlank()), onClick = {
-        busy = true; results = emptyList(); status = "Loading proxies…"
+        busy = true; status = "Starting core…"
         scope.launch {
             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                app.slipnet.tunnel.clash.Clash.testAll(context, node, contentOverride = o.content.ifBlank { null },
-                    onProgress = { d, t -> status = "Testing $d / $t…" })
+                app.slipnet.tunnel.clash.Clash.testAll(context, latest, contentOverride = o.content.ifBlank { null },
+                    onProgress = { d, t -> status = "Testing $d / $t…" },
+                    onSkipped = { skipped = it })
             }
             r.fold(
                 onSuccess = { list ->
-                    results = list; tested = true
+                    delays = list.associate { it.name to it.delayMs }; tested = true
                     val ok = list.count { it.delayMs != null }
                     status = "$ok of ${list.size} proxies work" + (list.firstOrNull { it.delayMs != null }?.let { " · fastest ${it.name} (${it.delayMs} ms)" } ?: "")
                 },
@@ -665,19 +696,19 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     }, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Test all proxies")
+        Text(if (wg) "Test" else "Test all proxies")
     }
     status?.let { Hint(it) }
-    if (!busy) listErr?.let { Hint(it) }
-    val working = results.filter { it.delayMs != null }
+    if (skipped.isNotEmpty()) Hint("Skipped ${skipped.size} invalid: " + skipped.take(5).joinToString("; ") + if (skipped.size > 5) " …" else "")
+    val working = delays.filterValues { it != null }.entries.sortedBy { it.value }.map { it.key }
     if (working.isNotEmpty() && !busy) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = {
                 busy = true; status = "Speed test…"
-                val names = working.take(5).map { it.name }
+                val names = working.take(5)
                 scope.launch {
                     val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        app.slipnet.tunnel.clash.Clash.speedTest(context, node, names, contentOverride = o.content.ifBlank { null }) { sr ->
+                        app.slipnet.tunnel.clash.Clash.speedTest(context, latest, names, contentOverride = o.content.ifBlank { null }) { sr ->
                             speeds = speeds + (sr.name to (sr.mbps?.let { "$it Mbps" } ?: "✗"))
                         }
                     }
@@ -688,46 +719,35 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
                     busy = false
                 }
             }, modifier = Modifier.weight(1f)) { Text("Speed test top 5") }
-            if (!wg && working.size < results.size) {
+            if (!wg && working.size < delays.size) {
                 OutlinedButton(onClick = {
                     set {
-                        filter = app.slipnet.tunnel.clash.ClashConfig.exactNamesFilter(working.map { it.name })
-                        if (mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) mode = app.slipnet.tunnel.clash.ClashConfig.MODE_AUTO
+                        filter = cc.exactNamesFilter(working)
+                        if (mode == cc.MODE_SELECT) mode = cc.MODE_AUTO
                     }
                     status = "Using only the ${working.size} working proxies (name filter set)"
                 }, modifier = Modifier.weight(1f)) { Text("Keep working only") }
             }
         }
     }
-    if (results.isNotEmpty()) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-            for (r in results.take(200)) {
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        set { mode = app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT; select = r.name }
-                    }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                        Text(r.type, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    speeds[r.name]?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
-                    }
-                    if (o.mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT && o.select == r.name)
-                        Text("✓ ", color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        r.delayMs?.let { "$it ms" } ?: if (tested) "✗" else "—",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (r.delayMs != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
-        Hint("${results.size} proxies. Tap one to use only that one" + if (tested) "." else ", or test them all to see which work.")
-    }
     if (wg) WireGuardScanner(node, o, ::set)
+}
+
+@Composable
+private fun ProxyRow(title: String, sub: String, right: String?, selected: Boolean, failed: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        if (right != null) Text(right, style = MaterialTheme.typography.bodySmall,
+            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 6.dp))
+    }
 }
 
 /** Endpoint scanner for WireGuard / AmneziaWG: real handshake + HTTP through each endpoint. */
