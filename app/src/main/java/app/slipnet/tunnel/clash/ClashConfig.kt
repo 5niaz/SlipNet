@@ -231,7 +231,9 @@ object ClashConfig {
         upstream: Upstream? = null,
         dnsServers: List<String> = emptyList(),
         logLevel: String = "warning",
-        auth: Pair<String, String>? = null
+        auth: Pair<String, String>? = null,
+        /** Extra local listeners pinned to one proxy each: name -> port. */
+        pinned: Map<String, Int> = emptyMap()
     ): String {
         val root = JSONObject()
         root.put("mixed-port", listenPort)
@@ -290,16 +292,132 @@ object ClashConfig {
             else -> group.put("type", "url-test").put("url", o.testUrl).put("interval", o.interval).put("tolerance", 50)
         }
         if (o.mode != MODE_SELECT && o.filter.isNotBlank()) group.put("filter", o.filter)
-        root.put("proxy-groups", JSONArray().put(group))
+        val groups = JSONArray().put(group)
+        var gi = 0
+        for (name in pinned.keys) groups.put(JSONObject().put("name", "pin-${gi++}").put("type", "select")
+            .put("use", JSONArray(listOf("sub"))).put("filter", "^" + escapeRegex(name) + "$"))
+        root.put("proxy-groups", groups)
         root.put("rules", JSONArray(listOf("MATCH,PROXY")))
+        if (pinned.isNotEmpty()) {
+            val ls = JSONArray()
+            var i = 0
+            for ((name, port) in pinned) ls.put(JSONObject().put("name", "pin-${i++}").put("type", "mixed")
+                .put("listen", "127.0.0.1").put("port", port).put("udp", false).put("proxy", "pin-${i - 1}"))
+            root.put("listeners", ls)
+        }
         return root.toString(2)
     }
 
     /** A config that only loads the provider (for listing / testing proxies). */
     fun buildInspect(o: Options, providerFile: String, listenPort: Int, controllerPort: Int, secret: String,
-                     upstream: Upstream? = null, dnsServers: List<String> = emptyList()): String =
+                     upstream: Upstream? = null, dnsServers: List<String> = emptyList(), pinned: Map<String, Int> = emptyMap()): String =
         buildRuntime(o.copy(mode = MODE_SELECT, select = "", filter = ""), providerFile, "127.0.0.1", listenPort,
-            controllerPort, secret, upstream, dnsServers)
+            controllerPort, secret, upstream, dnsServers, pinned = pinned)
+
+    // ── Scanners ─────────────────────────────────────────────────────────
+
+    const val WARP_PUBLIC_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
+    val WARP_RANGES = listOf(
+        "162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "162.159.204.0/24",
+        "188.114.96.0/24", "188.114.97.0/24", "188.114.98.0/24", "188.114.99.0/24"
+    )
+    val WARP_PORTS = listOf(
+        2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942,
+        943, 945, 946, 955, 968, 987, 988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 1843,
+        2371, 2506, 3138, 3476, 3581, 3854, 4177, 4198, 4233, 5279, 5956, 7103, 7152, 7156, 7281,
+        7559, 8319, 8742, 8854, 8886
+    )
+
+    fun isWarp(content: String): Boolean = content.contains(WARP_PUBLIC_KEY)
+
+    /** First peer endpoint of a .conf as host:port, or null. */
+    fun wgEndpoint(conf: String): String? =
+        Regex("(?im)^\\s*Endpoint\\s*=\\s*(\\S+)").find(conf)?.groupValues?.get(1)
+
+    /** Replace the first peer's Endpoint in a .conf. */
+    fun withWgEndpoint(conf: String, host: String, port: Int): String {
+        val h = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        val re = Regex("(?im)^(\\s*Endpoint\\s*=\\s*)\\S+")
+        val m = re.find(conf)
+        return if (m != null) conf.substring(0, m.range.first) + m.groupValues[1] + "$h:$port" + conf.substring(m.range.last + 1)
+        else conf.replace(Regex("(?im)^\\s*\\[Peer\\]\\s*$"), "[Peer]\nEndpoint = $h:$port")
+    }
+
+    private fun expand(spec: String): List<String> {
+        val out = ArrayList<String>()
+        for (raw in spec.split(',', ' ', '\n', ';').map { it.trim() }.filter { it.isNotBlank() }) {
+            if (raw.contains('/') && !raw.contains(':')) {
+                val ip = raw.substringBefore('/'); val bits = raw.substringAfter('/').toIntOrNull() ?: 32
+                val parts = ip.split('.').mapNotNull { it.toIntOrNull() }
+                if (parts.size != 4 || bits !in 16..32) continue
+                val base = (parts[0].toLong() shl 24) or (parts[1].toLong() shl 16) or (parts[2].toLong() shl 8) or parts[3].toLong()
+                val size = 1L shl (32 - bits)
+                val start = base and (0xFFFFFFFFL xor (size - 1))
+                for (i in 0 until size) {
+                    val v = start + i
+                    val last = (v and 255).toInt()
+                    if (size > 1 && (last == 0 || last == 255)) continue
+                    out += "${(v shr 24) and 255}.${(v shr 16) and 255}.${(v shr 8) and 255}.${v and 255}"
+                }
+            } else if (raw.contains('-') && !raw.contains(':')) {
+                val a = raw.substringBefore('-'); val b = raw.substringAfter('-')
+                val prefix = a.substringBeforeLast('.')
+                val from = a.substringAfterLast('.').toIntOrNull(); val to = b.substringAfterLast('.').toIntOrNull()
+                if (from != null && to != null) for (i in from..to) out += "$prefix.$i"
+            } else out += raw
+        }
+        return out
+    }
+
+    private fun ports(spec: String): List<Int> {
+        val out = ArrayList<Int>()
+        for (raw in spec.split(',', ' ', ';').map { it.trim() }.filter { it.isNotBlank() }) {
+            if (raw.contains('-')) {
+                val a = raw.substringBefore('-').toIntOrNull(); val b = raw.substringAfter('-').toIntOrNull()
+                if (a != null && b != null && b >= a) for (p in a..minOf(b, a + 2000)) if (p in 1..65535) out += p
+            } else raw.toIntOrNull()?.takeIf { it in 1..65535 }?.let { out += it }
+        }
+        return out.distinct()
+    }
+
+    /**
+     * Endpoints to try. [ipSpec] = IPs, CIDRs (x.x.x.0/24) or ranges (x.x.x.1-50);
+     * blank = Cloudflare WARP ranges. [portSpec] blank = WARP ports (WARP) or the conf's own port.
+     */
+    fun wgCandidates(conf: String, ipSpec: String, portSpec: String, count: Int, random: java.util.Random = java.util.Random()): List<Pair<String, Int>> {
+        val warp = isWarp(conf)
+        val ownPort = wgEndpoint(conf)?.substringAfterLast(':')?.toIntOrNull()
+        val ips = expand(ipSpec.ifBlank { if (warp) WARP_RANGES.joinToString(",") else wgEndpoint(conf)?.substringBeforeLast(':')?.trim('[', ']').orEmpty() })
+        val ps = ports(portSpec).ifEmpty { if (warp) WARP_PORTS else listOfNotNull(ownPort).ifEmpty { listOf(2408) } }
+        if (ips.isEmpty()) return emptyList()
+        val all = ips.size.toLong() * ps.size
+        if (all <= count) return ips.flatMap { ip -> ps.map { ip to it } }
+        val seen = HashSet<String>()
+        val out = ArrayList<Pair<String, Int>>()
+        var guard = 0
+        while (out.size < count && guard++ < count * 20) {
+            val ip = ips[random.nextInt(ips.size)]; val p = ps[random.nextInt(ps.size)]
+            if (seen.add("$ip:$p")) out += ip to p
+        }
+        return out
+    }
+
+    /** Provider content with one clone of the WireGuard proxy per endpoint ("ip:port" names). */
+    fun wgScanContent(conf: String, endpoints: List<Pair<String, Int>>): String {
+        val base = wireGuardToClash(splitWgConfs(conf.trim()).first(), "wg")
+        base.remove("peers")
+        val arr = JSONArray()
+        for ((h, p) in endpoints) {
+            val c = JSONObject(base.toString())
+            c.put("name", "$h:$p").put("server", h).put("port", p)
+            arr.put(c)
+        }
+        return JSONObject().put("proxies", arr).toString()
+    }
+
+    /** Filter regex that keeps exactly these proxy names. */
+    fun exactNamesFilter(names: Collection<String>): String =
+        "^(?:" + names.joinToString("|") { escapeRegex(it) } + ")$"
 
     fun decodeName(s: String): String = try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
 }

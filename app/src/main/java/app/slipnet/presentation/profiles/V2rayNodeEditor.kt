@@ -519,6 +519,7 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<app.slipnet.tunnel.clash.Clash.ProxyResult>>(emptyList()) }
+    var speeds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val wg = o.kind == "wireguard" || app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(o.content)
 
     val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -609,6 +610,36 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         Text("Test all proxies")
     }
     status?.let { Hint(it) }
+    val working = results.filter { it.delayMs != null }
+    if (working.isNotEmpty() && !busy) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = {
+                busy = true; status = "Speed test…"
+                val names = working.take(5).map { it.name }
+                scope.launch {
+                    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.slipnet.tunnel.clash.Clash.speedTest(context, node, names, contentOverride = o.content.ifBlank { null }) { sr ->
+                            speeds = speeds + (sr.name to (sr.mbps?.let { "$it Mbps" } ?: "✗"))
+                        }
+                    }
+                    status = r.fold(
+                        onSuccess = { l -> l.filter { it.mbps != null }.maxByOrNull { it.mbps!! }?.let { "Fastest download: ${it.name} (${it.mbps} Mbps)" } ?: "No proxy finished the download" },
+                        onFailure = { "✗ ${it.message}" }
+                    )
+                    busy = false
+                }
+            }, modifier = Modifier.weight(1f)) { Text("Speed test top 5") }
+            if (!wg && working.size < results.size) {
+                OutlinedButton(onClick = {
+                    set {
+                        filter = app.slipnet.tunnel.clash.ClashConfig.exactNamesFilter(working.map { it.name })
+                        if (mode == app.slipnet.tunnel.clash.ClashConfig.MODE_SELECT) mode = app.slipnet.tunnel.clash.ClashConfig.MODE_AUTO
+                    }
+                    status = "Using only the ${working.size} working proxies (name filter set)"
+                }, modifier = Modifier.weight(1f)) { Text("Keep working only") }
+            }
+        }
+    }
     if (results.isNotEmpty()) {
         Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
             for (r in results.take(200)) {
@@ -622,6 +653,9 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
                         Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                         Text(r.type, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    speeds[r.name]?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+                    }
                     Text(
                         r.delayMs?.let { "$it ms" } ?: "✗",
                         style = MaterialTheme.typography.bodyMedium,
@@ -631,5 +665,66 @@ private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
             }
         }
         Hint("Tap a proxy to use only that one.")
+    }
+    if (wg) WireGuardScanner(node, o, ::set)
+}
+
+/** Endpoint scanner for WireGuard / AmneziaWG: real handshake + HTTP through each endpoint. */
+@Composable
+private fun WireGuardScanner(
+    node: V2rayNode,
+    o: app.slipnet.tunnel.clash.ClashConfig.Options,
+    set: (app.slipnet.tunnel.clash.ClashConfig.Options.() -> Unit) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val cc = app.slipnet.tunnel.clash.ClashConfig
+    var ips by remember { mutableStateOf("") }
+    var ports by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("100") }
+    var running by remember { mutableStateOf(false) }
+    var stop by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var found by remember { mutableStateOf<List<app.slipnet.tunnel.clash.Clash.EndpointResult>>(emptyList()) }
+    val warp = cc.isWarp(o.content)
+
+    Section("Endpoint scanner") {
+        Hint(if (warp) "WARP config: blank fields scan Cloudflare WARP ranges and ports. Each endpoint is a real WireGuard handshake plus a web request."
+            else "Scans endpoints with a real WireGuard handshake plus a web request. Blank IPs = the config's own server.")
+        Field("IPs / ranges (optional)", ips, "162.159.192.0/24, 188.114.97.1-50") { ips = it }
+        Field("Ports (optional)", ports, if (warp) "2408, 500, 4500, 854-1000" else "51820") { ports = it }
+        Dropdown("How many to try", count, listOf("50", "100", "200", "500", "1000")) { count = it }
+        Hint("Current endpoint: " + (cc.wgEndpoint(o.content) ?: "none"))
+        OutlinedButton(enabled = o.content.isNotBlank(), onClick = {
+            if (running) { stop = true; return@OutlinedButton }
+            val cands = cc.wgCandidates(o.content, ips, ports, count.toIntOrNull() ?: 100)
+            if (cands.isEmpty()) { msg = "No endpoints to try"; return@OutlinedButton }
+            running = true; stop = false; found = emptyList(); msg = "Scanning ${cands.size} endpoints…"
+            scope.launch {
+                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.slipnet.tunnel.clash.Clash.scanWireGuard(context, node, o.content, cands, cancel = { stop },
+                        onProgress = { d, t, ok -> msg = "Tested $d / $t · $ok working" },
+                        onResult = { e -> found = (found + e).sortedBy { it.delayMs } })
+                }
+                r.fold(
+                    onSuccess = { l -> found = l; msg = if (l.isEmpty()) "No working endpoint found" else "${l.size} confirmed · best ${l[0].host}:${l[0].port} (${l[0].delayMs} ms). Tap one to use it." },
+                    onFailure = { msg = "✗ ${it.message}" }
+                )
+                running = false
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text(if (running) "Stop" else "Scan endpoints") }
+        msg?.let { Hint(it) }
+        for (e in found.take(30)) {
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    set { content = cc.withWgEndpoint(content, e.host, e.port) }
+                    msg = "Endpoint set to ${e.host}:${e.port}. Save the profile to keep it."
+                }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${e.host}:${e.port}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text("${e.delayMs} ms", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }

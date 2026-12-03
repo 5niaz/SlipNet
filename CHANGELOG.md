@@ -5,6 +5,19 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-20 — Clash & WireGuard scanners, import from file
+
+**فارسی**
+- **اسکنر Endpoint وایرگارد / AmneziaWG**: داخل پروفایل وایرگارد، بخش «Endpoint scanner». برای کانفیگ WARP رنج‌ها و پورت‌های Cloudflare WARP را اسکن می‌کند؛ برای سرور خودتان IP / رنج (مثلاً `x.x.x.0/24` یا `x.x.x.1-50`) و پورت (مثلاً `51820` یا `854-1000`) بدهید. هر Endpoint با هندشیک واقعی وایرگارد و یک درخواست وب تست می‌شود، بهترین‌ها دوباره تأیید می‌شوند و با یک لمس جایگزین Endpoint کانفیگ می‌شوند.
+- **تست کلش**: «Test all proxies» حالا تاخیر هر سرور را از طریق هسته mihomo می‌گیرد، «Speed test top 5» سرعت دانلود واقعی ۵ سرور برتر را می‌سنجد و «Keep working only» فقط سرورهای سالم را نگه می‌دارد.
+- **ایمپورت از فایل**: در پنجره Import دکمه «File (.conf/.yaml)»؛ چند فایل را با هم می‌شود انتخاب کرد (هر فایل `.conf` یک پروفایل وایرگارد با اسم همان فایل، فایل‌های YAML کلش، لیست لینک‌ها یا خروجی Nilmah net).
+
+**English**
+- WireGuard / AmneziaWG endpoint scanner (WARP ranges and ports, or your own IPs/CIDRs/ranges and ports): real handshake + HTTP per endpoint through mihomo, 4 at a time (one key keeps one live session), top 10 re-checked one by one; tap to set the endpoint.
+- Clash: per-proxy healthcheck via the provider endpoint, download speed test for the top 5 (a local listener pinned to each proxy), keep-working-only filter.
+- Import: pick one or several files (.conf, .yaml, link lists, exports); Clash/WireGuard profiles are named after the file.
+- Sandbox: WARP endpoint scan found working endpoints; speed test through pinned listeners worked (ss and vless-ws local servers). Not device-tested.
+
 ## v2.5.6-bridge-scanner-19 — Clash (mihomo) + WireGuard/AmneziaWG; DNS tunnels removed
 
 **فارسی**

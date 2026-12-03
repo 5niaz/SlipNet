@@ -90,7 +90,7 @@ object Clash {
         fun start(
             context: Context, node: V2rayNode, listenHost: String, listenPort: Int,
             upstream: XrayConfigBuilder.Upstream?, inspect: Boolean = false,
-            contentOverride: String? = null, onLine: (String) -> Unit = {}
+            contentOverride: String? = null, pinned: Map<String, Int> = emptyMap(), onLine: (String) -> Unit = {}
         ): Result<Unit> {
             stop()
             if (!isAvailable(context)) return Result.failure(RuntimeException("Clash core is not in this build for this CPU"))
@@ -104,7 +104,7 @@ object Clash {
             secret = UUID.randomUUID().toString()
             val up = upstream?.let { ClashConfig.Upstream(it.host, it.port, it.username, it.password) }
             val dns = systemDns(context)
-            val cfg = if (inspect) ClashConfig.buildInspect(o, provider.absolutePath, listenPort, controllerPort, secret, up, dns)
+            val cfg = if (inspect) ClashConfig.buildInspect(o, provider.absolutePath, listenPort, controllerPort, secret, up, dns, pinned)
             else ClashConfig.buildRuntime(o, provider.absolutePath, listenHost, listenPort, controllerPort, secret, up, dns)
             val cfgFile = File(dir, "config.yaml")
             cfgFile.writeText(cfg)
@@ -187,6 +187,7 @@ object Clash {
      */
     fun testAll(
         context: Context, node: V2rayNode, contentOverride: String? = null,
+        timeoutMs: Int = 6000, concurrency: Int = 16, cancel: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onResult: (ProxyResult) -> Unit = {}
     ): Result<List<ProxyResult>> {
@@ -200,12 +201,14 @@ object Clash {
             val list = (0 until arr.length()).map { arr.getJSONObject(it) }.map { it.optString("name") to it.optString("type") }
             val o = ClashConfig.options(node)
             val out = CopyOnWriteArrayList<ProxyResult>()
-            val pool = Executors.newFixedThreadPool(16)
+            val pool = Executors.newFixedThreadPool(concurrency.coerceIn(1, 64))
             var done = 0
             for ((name, type) in list) pool.execute {
-                val q = "/proxies/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20") +
-                    "/delay?timeout=6000&url=" + URLEncoder.encode(o.testUrl, "UTF-8")
-                val d = inst.api(q, timeoutMs = 8000)?.optInt("delay", -1)?.takeIf { it > 0 }
+                if (cancel()) return@execute
+                // Provider proxies are tested through the provider's own healthcheck endpoint
+                val q = "/providers/proxies/sub/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20") +
+                    "/healthcheck?timeout=$timeoutMs&url=" + URLEncoder.encode(o.testUrl, "UTF-8")
+                val d = inst.api(q, timeoutMs = timeoutMs + 2000)?.optInt("delay", -1)?.takeIf { it > 0 }
                 val res = ProxyResult(name, type, d)
                 out.add(res); onResult(res)
                 synchronized(this) { done++; onProgress(done, list.size) }
@@ -213,5 +216,91 @@ object Clash {
             pool.shutdown(); pool.awaitTermination(5, TimeUnit.MINUTES)
             return Result.success(out.sortedWith(compareBy({ it.delayMs == null }, { it.delayMs ?: Int.MAX_VALUE })))
         } finally { inst.stop() }
+    }
+
+    data class SpeedResult(val name: String, val mbps: Double?, val error: String? = null)
+
+    /**
+     * Real download speed through each named proxy (a local listener is pinned
+     * to every proxy), one after another.
+     */
+    fun speedTest(
+        context: Context, node: V2rayNode, names: List<String>, contentOverride: String? = null,
+        bytes: Int = 3_000_000, timeoutMs: Int = 15000, onResult: (SpeedResult) -> Unit = {}
+    ): Result<List<SpeedResult>> {
+        if (names.isEmpty()) return Result.success(emptyList())
+        val pinned = LinkedHashMap<String, Int>()
+        for (n in names) pinned[n] = freePort()
+        val inst = Instance("speed")
+        val r = inst.start(context, node, "127.0.0.1", freePort(), null, inspect = true, contentOverride = contentOverride, pinned = pinned)
+        if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)
+        val out = ArrayList<SpeedResult>()
+        try {
+            for ((name, port) in pinned) {
+                val res = try {
+                    val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+                    val c = URL("https://speed.cloudflare.com/__down?bytes=$bytes").openConnection(proxy) as HttpURLConnection
+                    c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+                    val t0 = System.nanoTime()
+                    var got = 0L
+                    val deadline = System.currentTimeMillis() + timeoutMs
+                    c.inputStream.use { ins ->
+                        val buf = ByteArray(32768)
+                        while (System.currentTimeMillis() < deadline) {
+                            val k = ins.read(buf); if (k < 0) break; got += k
+                        }
+                    }
+                    c.disconnect()
+                    val sec = (System.nanoTime() - t0) / 1e9
+                    if (got < 50_000) SpeedResult(name, null, "too little data")
+                    else SpeedResult(name, Math.round(got * 8 / sec / 1e5) / 10.0)
+                } catch (e: Exception) { SpeedResult(name, null, e.message ?: "failed") }
+                out += res; onResult(res)
+            }
+        } finally { inst.stop() }
+        return Result.success(out)
+    }
+
+    data class EndpointResult(val host: String, val port: Int, val delayMs: Int)
+
+    /**
+     * WireGuard / AmneziaWG endpoint scanner: every candidate is a real
+     * WireGuard handshake + HTTP request through the mihomo core (not a ping).
+     */
+    fun scanWireGuard(
+        context: Context, node: V2rayNode, conf: String, candidates: List<Pair<String, Int>>,
+        batch: Int = 40, timeoutMs: Int = 5000, cancel: () -> Boolean = { false },
+        onProgress: (done: Int, total: Int, ok: Int) -> Unit = { _, _, _ -> },
+        onResult: (EndpointResult) -> Unit = {}
+    ): Result<List<EndpointResult>> {
+        val found = CopyOnWriteArrayList<EndpointResult>()
+        var done = 0
+        for (chunk in candidates.chunked(batch.coerceIn(5, 100))) {
+            if (cancel()) break
+            val content = ClashConfig.wgScanContent(conf, chunk)
+            // Same WireGuard key on many endpoints at once: the server keeps only the
+            // newest session, so test a few at a time.
+            val r = testAll(context, node.copy(customJson = ClashConfig.toJson(ClashConfig.options(node).copy(url = ""))),
+                contentOverride = content, timeoutMs = timeoutMs, concurrency = 4, cancel = cancel)
+            if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)
+            for (p in r.getOrThrow()) {
+                val d = p.delayMs ?: continue
+                val host = p.name.substringBeforeLast(':'); val port = p.name.substringAfterLast(':').toIntOrNull() ?: continue
+                val e = EndpointResult(host, port, d)
+                found += e; onResult(e)
+            }
+            done += chunk.size
+            onProgress(done, candidates.size, found.size)
+        }
+        if (found.isEmpty() || cancel()) return Result.success(found.sortedBy { it.delayMs })
+        // Second pass: re-check the best ones one by one, keep those that pass again.
+        val top = found.sortedBy { it.delayMs }.take(10)
+        val again = testAll(context, node.copy(customJson = ClashConfig.toJson(ClashConfig.options(node).copy(url = ""))),
+            contentOverride = ClashConfig.wgScanContent(conf, top.map { it.host to it.port }), timeoutMs = timeoutMs, concurrency = 1, cancel = cancel)
+        val confirmed = again.getOrNull()?.filter { it.delayMs != null }?.mapNotNull { p ->
+            val port = p.name.substringAfterLast(':').toIntOrNull() ?: return@mapNotNull null
+            EndpointResult(p.name.substringBeforeLast(':'), port, p.delayMs!!)
+        }.orEmpty()
+        return Result.success((confirmed.ifEmpty { top }).sortedBy { it.delayMs })
     }
 }

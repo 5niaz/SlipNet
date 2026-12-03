@@ -665,7 +665,36 @@ class MainViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(exportedJson = null)
     }
 
-    fun parseImportConfig(json: String, bundlePassword: String? = null) {
+    /** Import several files at once (WireGuard .conf, Clash .yaml, link lists, Nilmah net exports). */
+    fun importFiles(files: List<Pair<String, String>>) {
+        val profiles = mutableListOf<ServerProfile>()
+        val warnings = mutableListOf<String>()
+        for ((name, text) in files) {
+            when (val r = configImporter.parseAndImport(text, connectionManager.getDeviceId(), null)) {
+                is ImportResult.Success -> {
+                    profiles += r.profiles.map { renameFromFile(it, name, r.profiles.size) }
+                    warnings += r.warnings.map { "$name: $it" }
+                }
+                is ImportResult.Error -> warnings += "$name: ${r.message}"
+                ImportResult.NeedsPassword -> warnings += "$name: encrypted bundle, import it on its own"
+            }
+        }
+        _uiState.value = if (profiles.isEmpty()) _uiState.value.copy(error = "No profiles in these files:\n" + warnings.joinToString("\n"))
+            else _uiState.value.copy(importPreview = ImportPreview(profiles, warnings), pendingEncryptedImport = null)
+    }
+
+    /** A Clash / WireGuard profile from a file takes the file's name (wg0.conf -> wg0). */
+    private fun renameFromFile(p: ServerProfile, fileName: String, count: Int): ServerProfile {
+        if (fileName.isBlank() || count != 1 || p.tunnelType != TunnelType.VLESS) return p
+        if (!p.v2rayConfig.contains("\"protocol\":\"clash\"")) return p
+        val base = fileName.substringBeforeLast('.').ifBlank { return p }
+        return try {
+            val node = p.toV2rayNodeSafe()
+            node.copy(remark = base).toProfile()
+        } catch (_: Exception) { p }
+    }
+
+    fun parseImportConfig(json: String, bundlePassword: String? = null, fileName: String = "") {
         // v2rayNG-style subscription URL: download it, then import its links
         val trimmed = json.trim()
         if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && !trimmed.contains('\n')) {
@@ -704,7 +733,7 @@ class MainViewModel @Inject constructor(
         when (result) {
             is ImportResult.Success -> {
                 _uiState.value = _uiState.value.copy(
-                    importPreview = ImportPreview(result.profiles, result.warnings),
+                    importPreview = ImportPreview(result.profiles.map { renameFromFile(it, fileName, result.profiles.size) }, result.warnings),
                     pendingEncryptedImport = null
                 )
             }

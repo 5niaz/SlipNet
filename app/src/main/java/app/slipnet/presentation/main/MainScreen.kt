@@ -258,15 +258,20 @@ fun MainScreen(
     }
 
     val importFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            try {
-                context.contentResolver.openInputStream(it)?.use { inputStream ->
-                    val json = inputStream.bufferedReader().readText()
-                    viewModel.parseImportConfig(json)
-                }
-            } catch (_: Exception) {}
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val files = uris.mapNotNull { u ->
+                try {
+                    val name = context.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
+                    val text = context.contentResolver.openInputStream(u)?.use { it.bufferedReader().readText() }
+                    if (text.isNullOrBlank()) null else name to text
+                } catch (_: Exception) { null }
+            }
+            if (files.isEmpty()) scope.launch { snackbarHostState.showSnackbar("Could not read the file") }
+            else if (files.size == 1) viewModel.parseImportConfig(files[0].second, fileName = files[0].first)
+            else viewModel.importFiles(files)
         }
     }
 
@@ -1726,11 +1731,11 @@ fun MainScreen(
                         ) { Text("Paste") }
                         TextButton(
                             onClick = {
-                                importFileLauncher.launch(arrayOf("text/plain", "*/*"))
+                                importFileLauncher.launch(arrayOf("*/*"))
                                 showImportDialog = false
                                 importText = ""
                             }
-                        ) { Text("File") }
+                        ) { Text("File (.conf/.yaml)") }
                         TextButton(
                             onClick = {
                                 showImportDialog = false
