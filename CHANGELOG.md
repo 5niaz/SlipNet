@@ -5,6 +5,18 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-26 — Psiphon, NaiveProxy removed, tap-to-ping
+
+**فارسی**
+- NaiveProxy کامل حذف شد (از منوی افزودن، ایمپورت و زنجیره؛ پروفایل‌های قدیمی فقط با برچسب removed می‌مانند و libnaive.so در APK نیست).
+- پروتکل جدید Psiphon با انتخاب کشور خروج (۲۶ کشور + بهترین)، حالت Auto / CDN / Direct و دکمه تست که کشور و IP خروج را نشان می‌دهد. هسته: psiphon-tunnel-core از همان ریلیز Aether.
+- وقتی وصل هستی، با لمس کانفیگ وصل‌شده پینگ واقعی از داخل تونل (HTTP از طریق پروکسی محلی) نشان داده می‌شود.
+
+**English**
+- NaiveProxy removed: NAIVE/NAIVE_SSH in REMOVED_TUNNEL_TYPES, INCLUDE_NAIVE=false, libnaive.so excluded from packaging (file kept in repo).
+- Psiphon: Aether protocol "psiphon" (aether --psiphon-only, --psiphon-region, --psiphon-mode, per-instance --psiphon-dir, DNSResolverAlternateServers from device DNS + 1.1.1.1/8.8.8.8/9.9.9.9). libpsiphon.so from Aether v2.4.0 android archives (pt/psiphon-tunnel-core), licenses in assets/licenses/psiphon. Add tile "Psiphon", editor PsiphonSection, aether://psiphon@auto?region=DE links. Sandbox: DE/NL/FR exits OK.
+- Tap the connected profile: real delay via the local SOCKS5 proxy (cp.cloudflare.com/generate_204, best of 2), shown on the card and as a toast.
+
 ## v2.5.6-bridge-scanner-25 — new Clash proxy list
 
 **فارسی**

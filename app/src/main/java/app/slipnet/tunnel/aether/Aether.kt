@@ -40,14 +40,47 @@ object Aether {
 
     fun binaryPath(context: Context) = context.applicationInfo.nativeLibraryDir + "/" + BINARY
     fun isAvailable(context: Context) = File(binaryPath(context)).exists()
+    /** psiphon-tunnel-core console client from the same Aether release, bundled as libpsiphon.so. */
+    fun psiphonPath(context: Context) = context.applicationInfo.nativeLibraryDir + "/libpsiphon.so"
+    fun psiphonAvailable(context: Context) = File(psiphonPath(context)).exists()
 
     /** Command line for the engine. No interactive question is left open. */
     fun command(
         context: Context, node: V2rayNode, listenHost: String, listenPort: Int,
-        upstream: XrayConfigBuilder.Upstream?, scanMode: String? = null, forceScan: Boolean = false
+        upstream: XrayConfigBuilder.Upstream?, scanMode: String? = null, forceScan: Boolean = false,
+        instanceName: String? = null
     ): List<String> {
         val o = options(node)
         val dir = idDir(context)
+        if (o.protocol == AetherConfig.PSIPHON) {
+            // One data dir per instance: psiphon locks its datastore.
+            val pdir = File(dir, "psiphon-" + (instanceName ?: "main").replace(Regex("[^A-Za-z0-9_-]"), "_")).apply { mkdirs() }
+            val c = mutableListOf(
+                binaryPath(context),
+                "--bind", "$listenHost:$listenPort",
+                "--config", File(dir, "aether-psiphon.toml").absolutePath,
+                "--psiphon-only",
+                "--psiphon-bin", psiphonPath(context),
+                "--psiphon-dir", pdir.absolutePath,
+                "--psiphon-mode", o.psiphonMode.takeIf { it in AetherConfig.PSIPHON_MODES } ?: "auto"
+            )
+            // Android has no /etc/resolv.conf for the Go resolver: give psiphon the device's DNS + public fallbacks.
+            try {
+                val dns = (app.slipnet.tunnel.clash.Clash.systemDns(context) + listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"))
+                    .map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("127.") }.distinct()
+                val extra = File(pdir, "nilmah-extra.json")
+                extra.writeText(org.json.JSONObject().put("DNSResolverAlternateServers", org.json.JSONArray(dns)).toString())
+                c += "--psiphon-config"; c += extra.absolutePath
+            } catch (_: Exception) {}
+            if (o.region.isNotBlank()) { c += "--psiphon-region"; c += o.region }
+            if (upstream != null) {
+                val auth = if (!upstream.username.isNullOrBlank())
+                    enc(upstream.username) + ":" + enc(upstream.password ?: "") + "@" else ""
+                val h = if (upstream.host.contains(':')) "[${upstream.host}]" else upstream.host
+                c += "--upstream"; c += "socks5://$auth$h:${upstream.port}"
+            }
+            return c
+        }
         val cmd = mutableListOf(
             binaryPath(context),
             "--bind", "$listenHost:$listenPort",
@@ -99,7 +132,9 @@ object Aether {
         ): Result<Unit> {
             stop()
             if (!isAvailable(context)) return Result.failure(RuntimeException("Aether core is not in this build for this CPU"))
-            val cmd = command(context, node, listenHost, listenPort, upstream, scanMode, forceScan)
+            val psiphon = AetherConfig.options(node).protocol == AetherConfig.PSIPHON
+            if (psiphon && !psiphonAvailable(context)) return Result.failure(RuntimeException("Psiphon core is not in this build for this CPU"))
+            val cmd = command(context, node, listenHost, listenPort, upstream, scanMode, forceScan, name)
             Log.i(TAG, "[$name] starting: " + cmd.drop(1).joinToString(" "))
             val pb = ProcessBuilder(cmd).directory(idDir(context)).redirectErrorStream(true)
             pb.environment()["HOME"] = idDir(context).absolutePath
@@ -117,19 +152,19 @@ object Aether {
                         Regex("selected (?:MASQUE gateway|WireGuard endpoint) (\\S+)").find(line)?.let { selected = it.groupValues[1] }
                         Regex("using cloudflare edge (\\S+)").find(line)?.let { if (selected == null) selected = it.groupValues[1] }
                         if (line.contains(" exit: ")) exitInfo = line.substringAfter(" exit: ").trim()
-                        if (line.contains("socks5 server listening")) listening = true
+                        if (line.contains("socks5 server listening") || line.contains("psiphon is ready")) listening = true
                         onLine(line)
                     }
                 } catch (_: Exception) {}
             }, "aether-$name").apply { isDaemon = true; start() }
 
-            val deadline = System.currentTimeMillis() + timeoutMs
+            val deadline = System.currentTimeMillis() + if (psiphon) maxOf(timeoutMs, 200_000) else timeoutMs
             while (System.currentTimeMillis() < deadline && proc.isAlive && !listening) Thread.sleep(150)
             if (!listening) {
                 val err = log.lastOrNull { it.startsWith("[-]") || it.contains("error", true) }
                     ?: log.lastOrNull { it.isNotBlank() } ?: "engine did not start"
                 stop()
-                return Result.failure(RuntimeException("Aether: $err"))
+                return Result.failure(RuntimeException((if (psiphon) "Psiphon: " else "Aether: ") + err))
             }
             // Port really accepting?
             repeat(20) {

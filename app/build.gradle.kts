@@ -96,7 +96,8 @@ android {
         create("full") {
             dimension = "edition"
             buildConfigField("boolean", "INCLUDE_TOR", "true")
-            buildConfigField("boolean", "INCLUDE_NAIVE", "true")
+            // NaiveProxy removed from Nilmah net (-26); libnaive.so is excluded below
+            buildConfigField("boolean", "INCLUDE_NAIVE", "false")
         }
         create("lite") {
             dimension = "edition"
@@ -128,6 +129,10 @@ android {
             val abi = abiFilter ?: "universal"
             output.outputFileName = "NilmahNet-v${appVersionName}-${flavorName}-${buildType.name}-${abi}.apk"
         }
+    }
+
+    packaging {
+        jniLibs { excludes += "**/libnaive.so" }
     }
 
     splits {

@@ -229,7 +229,9 @@ enum class TunnelType(val value: String, val displayName: String) {
 val REMOVED_TUNNEL_TYPES = setOf(
     TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH, TunnelType.DNSTT, TunnelType.DNSTT_SSH,
     TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH, TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-    TunnelType.SOAR, TunnelType.SOAR_SSH
+    TunnelType.SOAR, TunnelType.SOAR_SSH,
+    // NaiveProxy removed in -26
+    TunnelType.NAIVE, TunnelType.NAIVE_SSH
 )
 
 fun TunnelType.isRemoved(): Boolean = this in REMOVED_TUNNEL_TYPES
@@ -282,7 +284,9 @@ enum class DnsTransport(val value: String, val displayName: String) {
 val ServerProfile.typeLabel: String
     get() = if (tunnelType.isRemoved()) "${tunnelType.displayName} (removed)"
     else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"masque\"")) "MASQUE (WARP)"
-    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"aether\"")) "Aether (WARP)"
+    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"aether\"")) {
+        if (v2rayConfig.contains("protocol\\\":\\\"psiphon")) "Psiphon" else "Aether (WARP)"
+    }
     else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"clash\"")) {
         if (v2rayConfig.contains("kind\\\":\\\"wireguard") || v2rayConfig.contains("[Interface]")) "WireGuard" else "Clash"
     }

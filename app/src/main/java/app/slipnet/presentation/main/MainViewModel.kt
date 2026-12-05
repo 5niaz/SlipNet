@@ -463,6 +463,38 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Real delay through the running connection (tap on the connected profile):
+     * an HTTP request via the local SOCKS5 proxy, like v2rayNG's connection test.
+     */
+    fun pingConnected(profile: ServerProfile) {
+        if (_uiState.value.connectionState !is ConnectionState.Connected) return
+        _uiState.value = _uiState.value.copy(pingResults = _uiState.value.pingResults + (profile.id to PingResult.Testing("Testing connection…")))
+        viewModelScope.launch {
+            val host = preferencesDataStore.proxyListenAddress.first().let { if (it.isBlank() || it == "0.0.0.0" || it == "::") "127.0.0.1" else it }
+            val port = preferencesDataStore.proxyListenPort.first()
+            val auth = if (preferencesDataStore.proxyAuthEnabled.first())
+                preferencesDataStore.proxyAuthUsername.first() to preferencesDataStore.proxyAuthPassword.first() else null
+            val result = withContext(Dispatchers.IO) {
+                var best: Long? = null; var err: String? = null
+                repeat(2) {   // first request warms up the tunnel; keep the best
+                    try {
+                        val ms = app.slipnet.tunnel.finder.ProxyDelay.httpViaSocks(host, port, auth, "cp.cloudflare.com", "/generate_204", 10_000)
+                        best = minOf(best ?: ms, ms)
+                    } catch (e: Exception) { err = e.message ?: e.javaClass.simpleName }
+                }
+                best?.let { PingResult.Success(it) } ?: PingResult.Error(err ?: "failed")
+            }
+            _uiState.value = _uiState.value.copy(pingResults = _uiState.value.pingResults + (profile.id to result))
+            val text = when (result) {
+                is PingResult.Success -> "Connected · ${result.latencyMs} ms"
+                is PingResult.Error -> "Connection test failed: ${result.message}"
+                else -> null
+            }
+            text?.let { android.widget.Toast.makeText(appContext, it, android.widget.Toast.LENGTH_SHORT).show() }
+        }
+    }
+
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
     }

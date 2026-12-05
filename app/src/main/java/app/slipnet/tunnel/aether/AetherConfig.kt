@@ -11,6 +11,25 @@ object AetherConfig {
     val SCAN_MODES = listOf("turbo", "balanced", "thorough", "verified", "ironclad")
     val NOIZE = listOf("firewall", "off", "light", "balanced", "gfw", "aggressive")
     val IPS = listOf("4", "6", "dual")
+
+    /** Psiphon runs through the same engine (--psiphon-only). */
+    const val PSIPHON = "psiphon"
+    val PSIPHON_MODES = listOf("auto", "cdn", "direct")
+    /** Exit countries Psiphon offered (AvailableEgressRegions, 2026-12-05); "" = best/any. */
+    val PSIPHON_REGIONS = linkedMapOf(
+        "" to "Best available", "AT" to "Austria", "AU" to "Australia", "BE" to "Belgium", "CA" to "Canada",
+        "CH" to "Switzerland", "CZ" to "Czechia", "DE" to "Germany", "DK" to "Denmark", "ES" to "Spain",
+        "FI" to "Finland", "FR" to "France", "GB" to "United Kingdom", "ID" to "Indonesia", "IE" to "Ireland",
+        "IN" to "India", "IT" to "Italy", "JP" to "Japan", "LT" to "Lithuania", "NL" to "Netherlands",
+        "NO" to "Norway", "PL" to "Poland", "RO" to "Romania", "RS" to "Serbia", "SE" to "Sweden",
+        "SG" to "Singapore", "US" to "United States"
+    )
+    fun regionLabel(cc: String): String {
+        val name = PSIPHON_REGIONS[cc] ?: cc
+        if (cc.length != 2) return name
+        val flag = String(Character.toChars(0x1F1E6 + (cc[0] - 'A'))) + String(Character.toChars(0x1F1E6 + (cc[1] - 'A')))
+        return "$flag $name ($cc)"
+    }
     val SNIS = listOf(
         "www.cloudflare.com", "consumer-masque.cloudflareclient.com", "tgju.org",
         "speed.cloudflare.com", "cdnjs.cloudflare.com", "www.speedtest.net"
@@ -30,8 +49,18 @@ object AetherConfig {
         var quickReconnect: Boolean = true,
         /** e.g. "!IR" or "DE,NL"; blank = off. */
         var exitLoc: String = "",
-        var dns: String = ""
+        var dns: String = "",
+        /** Psiphon exit country (ISO code), "" = any. */
+        var region: String = "",
+        /** Psiphon shape: auto, cdn (fronted meek only) or direct. */
+        var psiphonMode: String = "auto"
     )
+
+    fun isPsiphon(node: V2rayNode) = node.protocol == V2rayNode.PROTOCOL_AETHER && options(node).protocol == PSIPHON
+
+    fun newPsiphonNode(region: String = ""): V2rayNode =
+        V2rayNode(remark = "Psiphon" + (if (region.isNotBlank()) " $region" else ""), protocol = V2rayNode.PROTOCOL_AETHER,
+            address = "", port = 0, customJson = gson.toJson(Options(protocol = PSIPHON, region = region)))
 
 
     fun options(node: V2rayNode): Options =
@@ -52,6 +81,8 @@ object AetherConfig {
 
     fun summary(node: V2rayNode): String {
         val o = options(node)
+        if (o.protocol == PSIPHON) return "Psiphon · " + (if (o.region.isBlank()) "best country" else regionLabel(o.region)) +
+            (if (o.psiphonMode != "auto") " · ${o.psiphonMode}" else "")
         val p = when (o.protocol) { "wg" -> "WireGuard"; "gool" -> "gool (WG in MASQUE)"; "mim" -> "MASQUE in MASQUE"; else -> "MASQUE" }
         val t = if (o.protocol == "masque" || o.protocol == "mim") (if (o.h2) " · H2" else " · H3") else ""
         return "Aether · $p$t · " + (peerOf(node) ?: "scan ${o.scan}")
@@ -62,6 +93,13 @@ object AetherConfig {
 
     fun toLink(node: V2rayNode): String {
         val o = options(node)
+        if (o.protocol == PSIPHON) {
+            val q = linkedMapOf<String, String>()
+            if (o.region.isNotBlank()) q["region"] = o.region
+            if (o.psiphonMode != "auto") q["pmode"] = o.psiphonMode
+            return "aether://psiphon@auto" + (if (q.isEmpty()) "" else "?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) }) +
+                (if (node.remark.isNotBlank()) "#" + enc(node.remark) else "")
+        }
         val q = linkedMapOf<String, String>()
         if (o.protocol == "masque" || o.protocol == "mim" || o.protocol == "gool") q["transport"] = if (o.h2) "h2" else "h3"
         q["scan"] = o.scan
@@ -93,7 +131,7 @@ object AetherConfig {
             else { addr = peer.substringBeforeLast(':'); port = peer.substringAfterLast(':').toIntOrNull() ?: 0 }
         }
         val o = Options(
-            protocol = proto.takeIf { it in PROTOCOLS } ?: "masque",
+            protocol = proto.takeIf { it in PROTOCOLS || it == PSIPHON } ?: "masque",
             h2 = q["transport"] == "h2",
             scan = q["scan"]?.takeIf { it in SCAN_MODES } ?: "balanced",
             noize = q["noize"]?.takeIf { it in NOIZE } ?: "",
@@ -102,9 +140,11 @@ object AetherConfig {
             fragment = q["fragment"] == "1",
             quicV2 = q["quicv2"] != "0",
             exitLoc = q["exit"].orEmpty(),
-            dns = q["dns"].orEmpty()
+            dns = q["dns"].orEmpty(),
+            region = q["region"].orEmpty().uppercase().take(2),
+            psiphonMode = q["pmode"]?.takeIf { it in PSIPHON_MODES } ?: "auto"
         )
-        return V2rayNode(remark = remark.ifBlank { "Aether WARP" }, protocol = V2rayNode.PROTOCOL_AETHER, address = addr, port = port, customJson = gson.toJson(o))
+        return V2rayNode(remark = remark.ifBlank { if (o.protocol == PSIPHON) "Psiphon" else "Aether WARP" }, protocol = V2rayNode.PROTOCOL_AETHER, address = addr, port = port, customJson = gson.toJson(o))
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")

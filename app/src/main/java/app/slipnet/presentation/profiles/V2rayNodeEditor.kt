@@ -91,23 +91,32 @@ fun V2rayNodeEditor(
         Section("Server") {
             Dropdown(
                 label = "Protocol",
-                value = if (node.isClash && app.slipnet.tunnel.clash.ClashConfig.options(node).kind == "wireguard") PROTO_WG_CLASH else node.protocol,
+                value = if (node.isClash && app.slipnet.tunnel.clash.ClashConfig.options(node).kind == "wireguard") PROTO_WG_CLASH
+                    else if (app.slipnet.tunnel.aether.AetherConfig.isPsiphon(node)) PROTO_PSIPHON else node.protocol,
                 options = V2rayNode.PROTOCOLS.flatMap {
-                    if (it == V2rayNode.PROTOCOL_WIREGUARD) {
+                    if (it == V2rayNode.PROTOCOL_AETHER) listOf(it, PROTO_PSIPHON)
+                    else if (it == V2rayNode.PROTOCOL_WIREGUARD) {
                         if (node.protocol == V2rayNode.PROTOCOL_WIREGUARD) listOf(PROTO_WG_CLASH, it) else listOf(PROTO_WG_CLASH)
                     } else listOf(it)
                 },
                 display = {
                     when (it) {
                         PROTO_WG_CLASH -> "WireGuard / AmneziaWG"
+                        PROTO_PSIPHON -> "Psiphon"
                         V2rayNode.PROTOCOL_WIREGUARD -> "WireGuard (Xray, old)"
                         else -> V2rayNode.protocolDisplayName(it)
                     }
                 },
                 onSelect = { sel ->
                     val toWg = sel == PROTO_WG_CLASH
-                    val p = if (toWg) V2rayNode.PROTOCOL_CLASH else sel
+                    val toPsiphon = sel == PROTO_PSIPHON
+                    val p = if (toWg) V2rayNode.PROTOCOL_CLASH else if (toPsiphon) V2rayNode.PROTOCOL_AETHER else sel
                     upd {
+                        val wasPsiphon = protocol == V2rayNode.PROTOCOL_AETHER && customJson.contains("\"protocol\":\"psiphon\"")
+                        if (p == V2rayNode.PROTOCOL_AETHER && toPsiphon != wasPsiphon) {
+                            customJson = (if (toPsiphon) app.slipnet.tunnel.aether.AetherConfig.newPsiphonNode() else app.slipnet.tunnel.aether.AetherConfig.newNode()).customJson
+                            address = ""; port = 0
+                        }
                         val wasWg = protocol == V2rayNode.PROTOCOL_CLASH && customJson.contains("\"kind\":\"wireguard\"")
                         if (p == V2rayNode.PROTOCOL_CLASH && (toWg != wasWg || protocol != V2rayNode.PROTOCOL_CLASH)) {
                             customJson = (if (toWg) app.slipnet.tunnel.clash.ClashConfig.newWireGuardNode() else app.slipnet.tunnel.clash.ClashConfig.newNode()).customJson
@@ -145,6 +154,10 @@ fun V2rayNodeEditor(
 
             if (node.isMasque) {
                 MasqueSection(node, masque, ::upd)
+                return@Section
+            }
+            if (app.slipnet.tunnel.aether.AetherConfig.isPsiphon(node)) {
+                PsiphonSection(node, ::upd)
                 return@Section
             }
             if (node.isAether) {
@@ -521,6 +534,60 @@ private fun AetherSection(node: V2rayNode, ui: MasqueUi, upd: (V2rayNode.() -> U
 }
 
 
+/** Psiphon profile: exit country, shape, and a real test that reports the exit. */
+@Composable
+private fun PsiphonSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val cfg = app.slipnet.tunnel.aether.AetherConfig
+    val latest by androidx.compose.runtime.rememberUpdatedState(node)
+    val o = cfg.options(node)
+    fun set(f: app.slipnet.tunnel.aether.AetherConfig.Options.() -> Unit) {
+        val n = cfg.options(latest).copy().apply(f)
+        upd { customJson = cfg.withOptions(this, n).customJson }
+    }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    Hint("Psiphon (psiphon-tunnel-core, GPL-3.0) run by the Aether engine. The first connect can take up to a minute while it finds a server. Not affiliated with Psiphon Inc.")
+    Dropdown("Exit country", o.region, cfg.PSIPHON_REGIONS.keys.toList(), { cfg.regionLabel(it) }) { v ->
+        set { region = v }
+        val auto = latest.remark.isBlank() || latest.remark == "Psiphon" || Regex("^Psiphon [A-Z]{2}$").matches(latest.remark)
+        if (auto) upd { remark = "Psiphon" + (if (v.isNotBlank()) " $v" else "") }
+    }
+    Dropdown("Connection shape", o.psiphonMode, cfg.PSIPHON_MODES, {
+        when (it) { "cdn" -> "CDN only (fronted meek, for heavy blocking)"; "direct" -> "Direct (no fronting)"; else -> "Auto (default)" }
+    }) { v -> set { psiphonMode = v } }
+    OutlinedButton(enabled = !busy, onClick = {
+        busy = true; status = "Starting Psiphon…"
+        scope.launch {
+            val msg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val inst = app.slipnet.tunnel.aether.Aether.Instance("psiphon-test")
+                val lp = java.net.ServerSocket(0).use { it.localPort }
+                val t0 = System.currentTimeMillis()
+                val r = inst.start(context, latest, "127.0.0.1", lp, null) { line ->
+                    if (line.contains("psiphon reached") || line.contains("can leave from")) status = line.substringAfter("] ").trim()
+                }
+                try {
+                    if (r.isFailure) "✗ ${r.exceptionOrNull()?.message}"
+                    else {
+                        val until = System.currentTimeMillis() + 8000
+                        while (inst.exitInfo == null && System.currentTimeMillis() < until) Thread.sleep(150)
+                        "✓ Connected in ${(System.currentTimeMillis() - t0) / 1000} s" + (inst.exitInfo?.let { " · exit $it" } ?: "")
+                    }
+                } finally { inst.stop() }
+            }
+            status = msg; busy = false
+        }
+    }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (busy) "Testing…" else "Test Psiphon")
+    }
+    if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    status?.let { Hint(it) }
+    Hint("Disconnect the VPN before testing, so the result reflects your real network.")
+}
+
 /** Clash (mihomo) profile: source, the proxy list (read locally), choice and real tests. */
 @Composable
 private fun ClashSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
@@ -811,3 +878,4 @@ private fun WireGuardScanner(
 }
 
 private const val PROTO_WG_CLASH = "wireguard-mihomo"
+private const val PROTO_PSIPHON = "psiphon-aether"

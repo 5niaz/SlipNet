@@ -162,9 +162,13 @@ jobs:
             mkdir -p /tmp/ae-$src app/src/main/jniLibs/$abi
             tar xzf /tmp/ae-$src.tgz -C /tmp/ae-$src
             cp /tmp/ae-$src/aether app/src/main/jniLibs/$abi/libaether.so
+            # Psiphon console client from the same release (GPL-3.0), run by aether --psiphon-only
+            if [ -f /tmp/ae-$src/pt/psiphon-tunnel-core ]; then cp /tmp/ae-$src/pt/psiphon-tunnel-core app/src/main/jniLibs/$abi/libpsiphon.so; else echo "no psiphon for $src"; fi
           done
           cp /tmp/ae-arm64/LICENSES/aether-LICENSE.txt /tmp/ae-arm64/LICENSES/THIRD-PARTY-NOTICES.txt app/src/main/assets/licenses/aether/
-          ls -la app/src/main/jniLibs/*/libaether.so
+          mkdir -p app/src/main/assets/licenses/psiphon
+          cp /tmp/ae-arm64/LICENSES/psiphon-tunnel-core-LICENSE.txt /tmp/ae-arm64/LICENSES/psiphon-tunnel-core-THIRD-PARTY-NOTICES.txt app/src/main/assets/licenses/psiphon/
+          ls -la app/src/main/jniLibs/*/libaether.so; ls -la app/src/main/jniLibs/*/libpsiphon.so || true
 
       - name: Fetch Clash core (MetaCubeX/mihomo v1.19.34, GPL-3.0)
         run: |
@@ -220,6 +224,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0) with Psiphon (psiphon-tunnel-core, GPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

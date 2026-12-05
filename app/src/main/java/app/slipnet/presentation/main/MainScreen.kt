@@ -812,7 +812,10 @@ fun MainScreen(
                                         isSelected = profile.isActive && uiState.activeChain == null,
                                         isConnected = isConnected,
                                         pingResult = uiState.pingResults[profile.id],
-                                        onClick = { viewModel.setActiveProfile(profile) },
+                                        onClick = {
+                                            if (isConnected) viewModel.pingConnected(profile)
+                                            else viewModel.setActiveProfile(profile)
+                                        },
                                         onEditClick = { onNavigateToEditProfile(profile.id) },
                                         onDeleteClick = {
                                             if (isConnected) {
@@ -972,17 +975,15 @@ fun MainScreen(
                                 onNavigateToAddProfile("aether")
                             }
                         )
-                        if (BuildConfig.INCLUDE_NAIVE) {
-                            AddMenuGridItem(
-                                modifier = tileMod,
-                                icon = Icons.Default.Shield,
-                                title = "NaiveProxy",
-                                onClick = {
-                                    showAddMenu = false
-                                    onNavigateToAddProfile("naive")
-                                }
-                            )
-                        }
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Shield,
+                            title = "Psiphon",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("psiphon")
+                            }
+                        )
                         if (BuildConfig.INCLUDE_TOR) {
                             AddMenuGridItem(
                                 modifier = tileMod,
