@@ -858,7 +858,8 @@ class EditProfileViewModel @Inject constructor(
                 app.slipnet.tunnel.XrayBridge.testConfig(context, node)
             }
             _uiState.value = _uiState.value.copy(
-                v2rayTestResult = result?.let { "✗ $it" } ?: "✓ Configuration OK"
+                v2rayTestResult = result?.let { "✗ $it" }
+                    ?: ("✓ Configuration OK" + (app.slipnet.tunnel.XrayBridge.lastTestInfo?.let { "\n$it" } ?: ""))
             )
         }
     }

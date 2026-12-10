@@ -105,13 +105,19 @@ func start(ctx context.Context, o opts, ovpn []byte) (*govpn.Session, error) {
 			}
 			ovpn = b
 		}
+		ovpn, inUser, inPass := prepOvpn(ovpn)
 		cfg, err := openvpn.ParseConfig(ovpn)
 		if err != nil {
 			return nil, fmt.Errorf("ovpn parse: %w", err)
 		}
+		if len(cfg.Cert) != 0 && len(cfg.Key) == 0 {
+			cfg.Cert = nil // a <cert> without <key> is unusable; the server must not need a client cert
+		}
 		if o.user != "" {
 			cfg.Username = o.user
 			cfg.Password = o.pass
+		} else if inUser != "" {
+			cfg.Username, cfg.Password = inUser, inPass
 		} else if bytes.Contains(ovpn, []byte("auth-user-pass")) && cfg.Username == "" {
 			cfg.Username, cfg.Password = "vpn", "vpn"
 		}
@@ -1074,4 +1080,53 @@ func (s *socksUDPConn) Read(b []byte) (int, error) {
 func (s *socksUDPConn) Close() error {
 	_ = s.ctrl.Close()
 	return s.Conn.Close()
+}
+
+// prepOvpn makes common real-world .ovpn files acceptable to govpn: it maps
+// "udp-client"/"tcp-server" style transport names, and takes the credentials
+// out of an inline <auth-user-pass> block (govpn ignores it on purpose).
+func prepOvpn(b []byte) ([]byte, string, string) {
+	text := strings.ReplaceAll(string(b), "\r\n", "\n")
+	var out []string
+	var user, pass string
+	inAuth := false
+	var auth []string
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.EqualFold(t, "<auth-user-pass>") {
+			inAuth = true
+			continue
+		}
+		if inAuth {
+			if strings.EqualFold(t, "</auth-user-pass>") {
+				inAuth = false
+				out = append(out, "auth-user-pass")
+				continue
+			}
+			if t != "" {
+				auth = append(auth, t)
+			}
+			continue
+		}
+		f := strings.Fields(t)
+		if len(f) > 0 && (f[0] == "proto" || f[0] == "remote") {
+			for i := 1; i < len(f); i++ {
+				switch strings.ToLower(f[i]) {
+				case "udp-client", "udp4-client", "udp6-client":
+					f[i] = "udp"
+				case "tcp-client", "tcp4-client", "tcp6-client":
+					f[i] = "tcp"
+				}
+			}
+			line = strings.Join(f, " ")
+		}
+		out = append(out, line)
+	}
+	if len(auth) > 0 {
+		user = auth[0]
+	}
+	if len(auth) > 1 {
+		pass = auth[1]
+	}
+	return []byte(strings.Join(out, "\n")), user, pass
 }

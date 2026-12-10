@@ -243,10 +243,15 @@ open class XrayCore(private val instanceName: String) {
     }
 
     /** Validate a node with `xray run -test`. Returns null when OK, else the error text. */
+    /** Extra line for a successful test (latency, exit flag and IP), when the core reports one. */
+    @Volatile var lastTestInfo: String? = null
+
     fun testConfig(context: Context, node: V2rayNode): String? {
+        lastTestInfo = null
         node.validate()?.let { return it }
         if (node.isGoVpn) {
             val p = app.slipnet.tunnel.govpn.GoVpn.probe(context, node)
+            lastTestInfo = if (p.ok) listOfNotNull("${p.ms} ms", app.slipnet.tunnel.finder.ProxyDelay.exitLabel(p.exitIp, p.loc)).joinToString(" · ") else null
             return if (p.ok) null else (p.error ?: "No traffic through the tunnel")
         }
         if (node.isClash) {

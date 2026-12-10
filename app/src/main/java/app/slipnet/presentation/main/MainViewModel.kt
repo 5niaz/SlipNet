@@ -475,6 +475,7 @@ class MainViewModel @Inject constructor(
             val port = preferencesDataStore.proxyListenPort.first()
             val auth = if (preferencesDataStore.proxyAuthEnabled.first())
                 preferencesDataStore.proxyAuthUsername.first() to preferencesDataStore.proxyAuthPassword.first() else null
+            var exitText: String? = null
             val result = withContext(Dispatchers.IO) {
                 var best: Long? = null; var err: String? = null
                 repeat(2) {   // first request warms up the tunnel; keep the best
@@ -483,15 +484,21 @@ class MainViewModel @Inject constructor(
                         best = minOf(best ?: ms, ms)
                     } catch (e: Exception) { err = e.message ?: e.javaClass.simpleName }
                 }
-                best?.let { PingResult.Success(it) } ?: PingResult.Error(err ?: "failed")
+                val r = best?.let { PingResult.Success(it) } ?: PingResult.Error(err ?: "failed")
+                val exit = if (best != null) try {
+                    val (ip, loc) = app.slipnet.tunnel.finder.ProxyDelay.exitViaSocks(host, port, auth, 10_000)
+                    app.slipnet.tunnel.finder.ProxyDelay.exitLabel(ip, loc)
+                } catch (_: Exception) { null } else null
+                exitText = exit
+                r
             }
             _uiState.value = _uiState.value.copy(pingResults = _uiState.value.pingResults + (profile.id to result))
             val text = when (result) {
-                is PingResult.Success -> "Connected · ${result.latencyMs} ms"
+                is PingResult.Success -> "Connected · ${result.latencyMs} ms" + (exitText?.let { "\n$it" } ?: "")
                 is PingResult.Error -> "Connection test failed: ${result.message}"
                 else -> null
             }
-            text?.let { android.widget.Toast.makeText(appContext, it, android.widget.Toast.LENGTH_SHORT).show() }
+            text?.let { android.widget.Toast.makeText(appContext, it, android.widget.Toast.LENGTH_LONG).show() }
         }
     }
 

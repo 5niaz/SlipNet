@@ -5,6 +5,17 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-29 — real-world .ovpn files, exit flag and IP
+
+**فارسی**
+- فایل‌های ‎.ovpn‎ با `udp-client` / `tcp-client` در خط remote (مثل کانفیگ‌های تلگرامی CyberGhost) حالا باز می‌شوند. نام کاربری/رمز داخل بلوک `<auth-user-pass>` خوانده می‌شود و `<cert>` بدون `<key>` نادیده گرفته می‌شود.
+- دکمه تست OpenVPN/L2TP پینگ، پرچم کشور و IP خروجی را نشان می‌دهد.
+- وقتی وصل هستی و روی کانفیگ وصل‌شده می‌زنی، کنار پینگ، پرچم و IP خروجی هم نشان داده می‌شود (برای همه پروتکل‌ها).
+
+**English**
+- nilvpn prepOvpn: maps udp-client/tcp-client transport names, reads inline <auth-user-pass>, drops <cert> without <key>. Sandbox: the user's CyberGhost DE file connected, exit 158.173.155.37 (DE), 323 ms.
+- ProxyDelay.flag/exitLabel/exitViaSocks (Cloudflare /cdn-cgi/trace via SOCKS5); pingConnected toast and editor test (XrayBridge.lastTestInfo) show flag + exit IP.
+
 ## v2.5.6-bridge-scanner-28 — OpenVPN as a later chain layer
 
 **فارسی**
