@@ -5,6 +5,17 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-28 — OpenVPN as a later chain layer
+
+**فارسی**
+- OpenVPN حالا می‌تواند لایه دوم (یا بعدی) زنجیره باشد، مثلاً boxdXray → OpenVPN: اتصال OpenVPN از داخل لایه قبلی (SOCKS5) برقرار می‌شود. نوع TCP روی سندباکس پشت Xray تست شد؛ UDP از طریق UDP ASSOCIATE رد می‌شود.
+- L2TP/IPsec همچنان فقط لایه اول (IPsec به UDP مستقیم 500/4500 نیاز دارد) و پیام خطای واضح می‌دهد.
+
+**English**
+- nilvpn -upstream [user:pass@]host:port: OpenVPN transport dialed through the previous chain layer's SOCKS5 (CONNECT for TCP, UDP ASSOCIATE for UDP). govpn patched in CI (tools/nilvpn/govpn-dialer.patch adds openvpn.Config.Dial).
+- XrayBridge.startGoVpn passes the chain upstream; GoVpn.Instance.start(upstream). L2TP behind a layer is refused with a clear message.
+- Sandbox: two VPN Gate OpenVPN-TCP servers connected through a local Xray SOCKS inbound (exit JP).
+
 ## v2.5.6-bridge-scanner-27 — OpenVPN, L2TP/IPsec and VPN Gate scanner
 
 **فارسی**

@@ -197,6 +197,7 @@ jobs:
           git -C /tmp/govpn checkout -q $GOVPN_COMMIT
           mkdir -p /tmp/govpn/examples/nilvpn app/src/main/assets/licenses/govpn
           cp tools/nilvpn/main.go /tmp/govpn/examples/nilvpn/main.go
+          git -C /tmp/govpn apply $GITHUB_WORKSPACE/tools/nilvpn/govpn-dialer.patch
           # android/arm64 links without cgo; arm and amd64 need cgo on GOOS=android, so they are static linux builds
           for t in arm64:arm64-v8a:android arm:armeabi-v7a:linux amd64:x86_64:linux; do
             arch=$(echo $t | cut -d: -f1); abi=$(echo $t | cut -d: -f2); os=$(echo $t | cut -d: -f3)

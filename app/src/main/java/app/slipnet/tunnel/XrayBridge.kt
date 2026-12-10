@@ -191,12 +191,10 @@ open class XrayCore(private val instanceName: String) {
         context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
         upstream: XrayConfigBuilder.Upstream?
     ): Result<Unit> {
-        if (upstream != null) return Result.failure(RuntimeException(
-            app.slipnet.tunnel.govpn.GoVpn.label(node) + " can't run behind another chain layer yet; put it first in the chain"))
         if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
         val inst = app.slipnet.tunnel.govpn.GoVpn.Instance(instanceName)
         govpn = inst
-        val r = inst.start(context, node, listenHost, listenPort) { line ->
+        val r = inst.start(context, node, listenHost, listenPort, if (upstream != null) 60_000 else 45_000, upstream) { line ->
             if (debugLogging) Log.d(TAG, line)
             recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
         }

@@ -1,0 +1,38 @@
+diff --git a/protocols/openvpn/client.go b/protocols/openvpn/client.go
+index af3b6cd..042238f 100644
+--- a/protocols/openvpn/client.go
++++ b/protocols/openvpn/client.go
+@@ -53,7 +53,11 @@ func (c *Client) Start(ctx context.Context) (*govpn.Session, error) {
+ 		network = transportNetwork(candidate)
+ 		address := net.JoinHostPort(candidate.Remote, strconv.Itoa(candidate.Port))
+ 		c.logf("connecting transport: remote=%s protocol=%s", address, network)
+-		rawConn, dialErr = dialer.DialContext(ctx, network, address)
++		if config.Dial != nil {
++			rawConn, dialErr = config.Dial(ctx, network, address)
++		} else {
++			rawConn, dialErr = dialer.DialContext(ctx, network, address)
++		}
+ 		if dialErr == nil {
+ 			config = candidate
+ 			break
+diff --git a/protocols/openvpn/types.go b/protocols/openvpn/types.go
+index d635a34..f6399db 100644
+--- a/protocols/openvpn/types.go
++++ b/protocols/openvpn/types.go
+@@ -1,6 +1,7 @@
+ package openvpn
+ 
+ import (
++	"context"
+ 	"log"
+ 	"net"
+ 
+@@ -44,6 +45,8 @@ type Config struct {
+ 	Shape              int
+ 	IgnoredDirectives  []string
+ 	Logger             *log.Logger
++	// Dial, when set, replaces the transport dialer (e.g. to go through an upstream proxy).
++	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+ }
+ 
+ type ServerConfig struct {

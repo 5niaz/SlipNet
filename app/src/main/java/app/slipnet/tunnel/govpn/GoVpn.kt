@@ -59,13 +59,21 @@ object GoVpn {
 
         fun start(
             context: Context, node: V2rayNode, listenHost: String, listenPort: Int,
-            timeoutMs: Long = 45_000, onLine: (String) -> Unit = {}
+            timeoutMs: Long = 45_000, upstream: app.slipnet.tunnel.v2ray.XrayConfigBuilder.Upstream? = null,
+            onLine: (String) -> Unit = {}
         ): Result<Unit> {
             stop()
+            if (upstream != null && node.protocol == V2rayNode.PROTOCOL_L2TP)
+                return Result.failure(RuntimeException("L2TP/IPsec can't run behind another chain layer (IPsec needs direct UDP 500/4500). Put it first, or use OpenVPN."))
             if (!isAvailable(context)) return Result.failure(RuntimeException("OpenVPN/L2TP core is not in this build for this CPU"))
             GoVpnConfig.validate(node)?.let { return Result.failure(IllegalArgumentException(it)) }
             val cmd = mutableListOf(binaryPath(context), "run") + nodeArgs(context, node, name) +
-                listOf("-socks", "$listenHost:$listenPort", "-timeout", "${(timeoutMs / 1000).coerceIn(10, 90)}s")
+                listOf("-socks", "$listenHost:$listenPort", "-timeout", "${(timeoutMs / 1000).coerceIn(10, 90)}s") +
+                (upstream?.let { u ->
+                    val auth = if (!u.username.isNullOrBlank()) u.username + ":" + (u.password ?: "") + "@" else ""
+                    val h = if (u.host.contains(':')) "[${u.host}]" else u.host
+                    listOf("-upstream", "$auth$h:${u.port}")
+                } ?: emptyList())
             Log.i(TAG, "[$name] starting ${node.protocol} -> $listenHost:$listenPort")
             val pb = ProcessBuilder(cmd).directory(dir(context)).redirectErrorStream(true)
             pb.environment()["HOME"] = dir(context).absolutePath

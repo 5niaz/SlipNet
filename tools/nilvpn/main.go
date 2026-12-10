@@ -36,6 +36,7 @@ import (
 type opts struct {
 	proto, config, server, psk, user, pass, socks, dns, socksUser, socksPass string
 	bootstrap                                                                string
+	upstream                                                                 string
 	timeout                                                                  time.Duration
 	verbose                                                                  bool
 }
@@ -53,6 +54,7 @@ func addCommon(fs *flag.FlagSet, o *opts) {
 	fs.StringVar(&o.dns, "dns", "1.1.1.1,8.8.8.8", "DNS servers used inside the tunnel")
 	fs.DurationVar(&o.timeout, "timeout", 25*time.Second, "handshake timeout")
 	fs.BoolVar(&o.verbose, "v", false, "verbose engine log")
+	fs.StringVar(&o.upstream, "upstream", "", "upstream SOCKS5 proxy host:port (OpenVPN dials through it; [user:pass@]host:port)")
 	fs.StringVar(&o.bootstrap, "bootstrap-dns", "", "host DNS servers for resolving the VPN server name (comma)")
 }
 
@@ -114,8 +116,17 @@ func start(ctx context.Context, o opts, ovpn []byte) (*govpn.Session, error) {
 			cfg.Username, cfg.Password = "vpn", "vpn"
 		}
 		cfg.Logger = logger(o)
+		if o.upstream != "" {
+			up := o.upstream
+			cfg.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+				return socksDial(ctx, up, network, address)
+			}
+		}
 		return openvpn.NewClient(*cfg).Start(hctx)
 	case "l2tp":
+		if o.upstream != "" {
+			return nil, errors.New("L2TP/IPsec can't run behind another layer (IPsec needs direct UDP 500/4500); use OpenVPN or put L2TP first")
+		}
 		user, pass := o.user, o.pass
 		if user == "" {
 			user, pass = "vpn", "vpn"
@@ -838,4 +849,229 @@ func setBootstrap(list string) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, s)
 	}}
+}
+
+// ---------- upstream SOCKS5 client (for chains) ----------
+
+func socksSplit(up string) (addr, user, pass string) {
+	addr = up
+	if i := strings.LastIndex(up, "@"); i >= 0 {
+		addr = up[i+1:]
+		cred := up[:i]
+		if j := strings.Index(cred, ":"); j >= 0 {
+			user, pass = cred[:j], cred[j+1:]
+		} else {
+			user = cred
+		}
+	}
+	return
+}
+
+func socksHandshake(c net.Conn, user, pass string) error {
+	methods := []byte{5, 1, 0}
+	if user != "" {
+		methods = []byte{5, 2, 0, 2}
+	}
+	if _, err := c.Write(methods); err != nil {
+		return err
+	}
+	r := make([]byte, 2)
+	if _, err := io.ReadFull(c, r); err != nil {
+		return err
+	}
+	switch r[1] {
+	case 0:
+		return nil
+	case 2:
+		b := []byte{1, byte(len(user))}
+		b = append(b, user...)
+		b = append(b, byte(len(pass)))
+		b = append(b, pass...)
+		if _, err := c.Write(b); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(c, r); err != nil {
+			return err
+		}
+		if r[1] != 0 {
+			return errors.New("upstream socks: auth failed")
+		}
+		return nil
+	}
+	return errors.New("upstream socks: no acceptable auth method")
+}
+
+func socksAddr(address string) ([]byte, error) {
+	host, ps, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(ps)
+	if err != nil {
+		return nil, err
+	}
+	var b []byte
+	if ip, e := netip.ParseAddr(host); e == nil {
+		if ip.Is4() {
+			a := ip.As4()
+			b = append([]byte{1}, a[:]...)
+		} else {
+			a := ip.As16()
+			b = append([]byte{4}, a[:]...)
+		}
+	} else {
+		b = append([]byte{3, byte(len(host))}, host...)
+	}
+	return append(b, byte(port>>8), byte(port)), nil
+}
+
+func socksReadReply(c net.Conn) (string, error) {
+	h := make([]byte, 4)
+	if _, err := io.ReadFull(c, h); err != nil {
+		return "", err
+	}
+	if h[1] != 0 {
+		return "", fmt.Errorf("upstream socks: request failed (code %d)", h[1])
+	}
+	var host string
+	switch h[3] {
+	case 1:
+		a := make([]byte, 4)
+		if _, err := io.ReadFull(c, a); err != nil {
+			return "", err
+		}
+		host = net.IP(a).String()
+	case 4:
+		a := make([]byte, 16)
+		if _, err := io.ReadFull(c, a); err != nil {
+			return "", err
+		}
+		host = net.IP(a).String()
+	case 3:
+		l := make([]byte, 1)
+		if _, err := io.ReadFull(c, l); err != nil {
+			return "", err
+		}
+		a := make([]byte, l[0])
+		if _, err := io.ReadFull(c, a); err != nil {
+			return "", err
+		}
+		host = string(a)
+	default:
+		return "", errors.New("upstream socks: bad reply")
+	}
+	p := make([]byte, 2)
+	if _, err := io.ReadFull(c, p); err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(host, strconv.Itoa(int(p[0])<<8|int(p[1]))), nil
+}
+
+func socksDial(ctx context.Context, up, network, address string) (net.Conn, error) {
+	addr, user, pass := socksSplit(up)
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("upstream socks %s: %w", addr, err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	}
+	fail := func(e error) (net.Conn, error) { _ = c.Close(); return nil, e }
+	if err := socksHandshake(c, user, pass); err != nil {
+		return fail(err)
+	}
+	if strings.HasPrefix(network, "udp") {
+		if _, err := c.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+			return fail(err)
+		}
+		relay, err := socksReadReply(c)
+		if err != nil {
+			return fail(err)
+		}
+		rh, rp, _ := net.SplitHostPort(relay)
+		if ip := net.ParseIP(rh); ip == nil || ip.IsUnspecified() {
+			ah, _, _ := net.SplitHostPort(addr)
+			relay = net.JoinHostPort(ah, rp)
+		}
+		uc, err := d.DialContext(ctx, "udp", relay)
+		if err != nil {
+			return fail(err)
+		}
+		hdr, err := socksAddr(address)
+		if err != nil {
+			_ = uc.Close()
+			return fail(err)
+		}
+		_ = c.SetDeadline(time.Time{})
+		sc := &socksUDPConn{Conn: uc, ctrl: c, hdr: append([]byte{0, 0, 0}, hdr...), remote: address}
+		go func() { _, _ = io.Copy(io.Discard, c); _ = uc.Close() }()
+		return sc, nil
+	}
+	req := []byte{5, 1, 0}
+	a, err := socksAddr(address)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := c.Write(append(req, a...)); err != nil {
+		return fail(err)
+	}
+	if _, err := socksReadReply(c); err != nil {
+		return fail(err)
+	}
+	_ = c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+type socksUDPConn struct {
+	net.Conn
+	ctrl   net.Conn
+	hdr    []byte
+	remote string
+}
+
+func (s *socksUDPConn) Write(b []byte) (int, error) {
+	pkt := make([]byte, 0, len(s.hdr)+len(b))
+	pkt = append(append(pkt, s.hdr...), b...)
+	if _, err := s.Conn.Write(pkt); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func (s *socksUDPConn) Read(b []byte) (int, error) {
+	buf := make([]byte, 65535)
+	for {
+		n, err := s.Conn.Read(buf)
+		if err != nil {
+			return 0, err
+		}
+		if n < 4 || buf[2] != 0 {
+			continue
+		}
+		off := 4
+		switch buf[3] {
+		case 1:
+			off += 4
+		case 4:
+			off += 16
+		case 3:
+			if n < 5 {
+				continue
+			}
+			off += 1 + int(buf[4])
+		default:
+			continue
+		}
+		off += 2
+		if off > n {
+			continue
+		}
+		return copy(b, buf[off:n]), nil
+	}
+}
+
+func (s *socksUDPConn) Close() error {
+	_ = s.ctrl.Close()
+	return s.Conn.Close()
 }
