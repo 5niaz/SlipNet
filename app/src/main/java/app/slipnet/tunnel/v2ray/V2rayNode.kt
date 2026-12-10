@@ -88,8 +88,10 @@ data class V2rayNode(
     val isMasque: Boolean get() = protocol == PROTOCOL_MASQUE
     val isAether: Boolean get() = protocol == PROTOCOL_AETHER
     val isClash: Boolean get() = protocol == PROTOCOL_CLASH
+    /** OpenVPN or L2TP/IPsec run by the nilvpn core (see tunnel/govpn). */
+    val isGoVpn: Boolean get() = protocol == PROTOCOL_OPENVPN || protocol == PROTOCOL_L2TP
 
-    fun summary(): String = if (isClash) app.slipnet.tunnel.clash.ClashConfig.summary(this) else if (isAether) app.slipnet.tunnel.aether.AetherConfig.summary(this) else if (isCustom) "Custom JSON" else if (isMasque) "MASQUE · ${if (mode == "h2") "HTTP/2" else "HTTP/3"}" else buildString {
+    fun summary(): String = if (isGoVpn) app.slipnet.tunnel.govpn.GoVpnConfig.summary(this) else if (isClash) app.slipnet.tunnel.clash.ClashConfig.summary(this) else if (isAether) app.slipnet.tunnel.aether.AetherConfig.summary(this) else if (isCustom) "Custom JSON" else if (isMasque) "MASQUE · ${if (mode == "h2") "HTTP/2" else "HTTP/3"}" else buildString {
         append(protocolDisplayName(protocol))
         if (protocol in STREAM_PROTOCOLS) {
             append(" · ").append(network)
@@ -100,6 +102,7 @@ data class V2rayNode(
     /** Validation error for the editor, or null when the node can be started. */
     fun validate(): String? {
         if (isClash) return app.slipnet.tunnel.clash.ClashConfig.validate(this)
+        if (isGoVpn) return app.slipnet.tunnel.govpn.GoVpnConfig.validate(this)
         if (isCustom) {
             if (customJson.isBlank()) return "Paste an Xray JSON config"
             return try {
@@ -153,6 +156,10 @@ data class V2rayNode(
         const val PROTOCOL_AETHER = "aether"
         /** Clash / mihomo core: Clash YAML, subscriptions, WireGuard/AmneziaWG (see tunnel/clash). */
         const val PROTOCOL_CLASH = "clash"
+        /** OpenVPN (.ovpn) through the nilvpn core. */
+        const val PROTOCOL_OPENVPN = "openvpn"
+        /** L2TP/IPsec (PSK) through the nilvpn core. */
+        const val PROTOCOL_L2TP = "l2tp"
 
         const val NET_TCP = "tcp"
         const val NET_WS = "ws"
@@ -167,7 +174,8 @@ data class V2rayNode(
 
         val PROTOCOLS = listOf(
             PROTOCOL_VLESS, PROTOCOL_VMESS, PROTOCOL_TROJAN, PROTOCOL_SHADOWSOCKS,
-            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_MASQUE, PROTOCOL_AETHER, PROTOCOL_CLASH, PROTOCOL_CUSTOM
+            PROTOCOL_SOCKS, PROTOCOL_HTTP, PROTOCOL_WIREGUARD, PROTOCOL_HYSTERIA2, PROTOCOL_MASQUE, PROTOCOL_AETHER, PROTOCOL_CLASH,
+            PROTOCOL_OPENVPN, PROTOCOL_L2TP, PROTOCOL_CUSTOM
         )
         /** Protocols that ride on Xray streamSettings (transport + TLS/REALITY). */
         val STREAM_PROTOCOLS = setOf(
@@ -201,6 +209,8 @@ data class V2rayNode(
             PROTOCOL_MASQUE -> "MASQUE (WARP)"
             PROTOCOL_AETHER -> "Aether core (WARP)"
             PROTOCOL_CLASH -> "Clash (mihomo)"
+            PROTOCOL_OPENVPN -> "OpenVPN"
+            PROTOCOL_L2TP -> "L2TP/IPsec"
             else -> p
         }
 

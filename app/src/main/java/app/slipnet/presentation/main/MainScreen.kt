@@ -984,6 +984,24 @@ fun MainScreen(
                                 onNavigateToAddProfile("psiphon")
                             }
                         )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Shield,
+                            title = "OpenVPN",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("openvpn")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Shield,
+                            title = "L2TP",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("l2tp")
+                            }
+                        )
                         if (BuildConfig.INCLUDE_TOR) {
                             AddMenuGridItem(
                                 modifier = tileMod,

@@ -634,6 +634,12 @@ class MainViewModel @Inject constructor(
         }
         val node = profile.toV2rayNodeSafe()
         if (node.isAether) { _uiState.value = _uiState.value.copy(error = "Aether profiles have no Xray JSON; share the link"); return }
+        if (node.isGoVpn) {
+            val o = app.slipnet.tunnel.govpn.GoVpnConfig.options(node)
+            _uiState.value = if (app.slipnet.tunnel.govpn.GoVpnConfig.isOpenVpn(node)) _uiState.value.copy(exportedJson = o.ovpn)
+                else _uiState.value.copy(error = "L2TP profiles have no config file: server ${o.server}, PSK and user are in the profile")
+            return
+        }
         if (node.isClash) {
             val o = app.slipnet.tunnel.clash.ClashConfig.options(node)
             _uiState.value = _uiState.value.copy(exportedJson = app.slipnet.tunnel.clash.ClashConfig.providerContent(o.content, node.remark))
@@ -719,7 +725,7 @@ class MainViewModel @Inject constructor(
     /** A Clash / WireGuard profile from a file takes the file's name (wg0.conf -> wg0). */
     private fun renameFromFile(p: ServerProfile, fileName: String, count: Int): ServerProfile {
         if (fileName.isBlank() || count != 1 || p.tunnelType != TunnelType.VLESS) return p
-        if (!p.v2rayConfig.contains("\"protocol\":\"clash\"")) return p
+        if (!p.v2rayConfig.contains("\"protocol\":\"clash\"") && !p.v2rayConfig.contains("\"protocol\":\"openvpn\"")) return p
         val base = fileName.substringBeforeLast('.').ifBlank { return p }
         return try {
             val node = p.toV2rayNodeSafe()
@@ -976,10 +982,17 @@ class MainViewModel @Inject constructor(
             try {
                 val jobs = profiles.filter { it.tunnelType !in skipped }.map { profile ->
                     launch {
-                        val clashNode = if (profile.tunnelType == TunnelType.VLESS)
-                            try { profile.toV2rayNode().takeIf { it.isClash } } catch (_: Exception) { null } else null
-                        val target = if (clashNode != null) null else getSimplePingTarget(profile)
-                        val result = if (clashNode != null) {
+                        val vNode = if (profile.tunnelType == TunnelType.VLESS)
+                            try { profile.toV2rayNode() } catch (_: Exception) { null } else null
+                        val clashNode = vNode?.takeIf { it.isClash }
+                        val goNode = vNode?.takeIf { it.isGoVpn }
+                        val target = if (clashNode != null || goNode != null) null else getSimplePingTarget(profile)
+                        val result = if (goNode != null) {
+                            withContext(Dispatchers.IO) {
+                                val p = app.slipnet.tunnel.govpn.GoVpn.probe(appContext, goNode, timeoutSec = 15)
+                                if (p.ok) PingResult.Success(p.ms) else PingResult.Error(p.error?.take(25) ?: "Failed")
+                            }
+                        } else if (clashNode != null) {
                             clashPing(clashNode)
                         } else if (target != null) {
                             pingTcp(target.first, target.second)

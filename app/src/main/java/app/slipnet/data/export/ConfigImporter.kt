@@ -181,6 +181,16 @@ class ConfigImporter @Inject constructor() {
             else ImportResult.Error(err)
         }
 
+        // OpenVPN client config (.ovpn) → one OpenVPN profile
+        if (app.slipnet.tunnel.govpn.GoVpnConfig.isOvpn(expanded)) {
+            val remote = app.slipnet.tunnel.govpn.GoVpnConfig.firstRemote(expanded)
+            val node = app.slipnet.tunnel.govpn.GoVpnConfig.newOpenVpn(expanded, "OpenVPN" + (remote?.let { " ${it.first}" } ?: ""))
+            val err = node.validate()
+            return if (err == null) ImportResult.Success(listOf(node.toProfile()),
+                if (app.slipnet.tunnel.govpn.GoVpnConfig.needsUserPass(expanded)) listOf("This OpenVPN config asks for a username and password: add them in the profile") else emptyList())
+            else ImportResult.Error(err)
+        }
+
         // Clash YAML config or WireGuard / AmneziaWG .conf → one Clash (mihomo) profile
         if (app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(expanded) || app.slipnet.tunnel.clash.ClashConfig.isClashYaml(expanded)) {
             val wg = app.slipnet.tunnel.clash.ClashConfig.isWireGuardConf(expanded)

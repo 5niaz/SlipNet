@@ -307,7 +307,7 @@ class EditProfileViewModel @Inject constructor(
 
     private val profileId: Long? = savedStateHandle.get<Long>("profileId")
     private val initialTypeArg: String? = savedStateHandle.get<String>("tunnelType")
-    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque" || initialTypeArg == "aether" || initialTypeArg == "psiphon" || initialTypeArg == "clash" || initialTypeArg == "wireguard") TunnelType.VLESS
+    private val initialTunnelType: TunnelType = if (initialTypeArg == "masque" || initialTypeArg == "aether" || initialTypeArg == "psiphon" || initialTypeArg == "clash" || initialTypeArg == "wireguard" || initialTypeArg == "openvpn" || initialTypeArg == "l2tp") TunnelType.VLESS
         else initialTypeArg?.let { TunnelType.fromValue(it) } ?: TunnelType.DNSTT
 
     private val _uiState = MutableStateFlow(
@@ -322,6 +322,8 @@ class EditProfileViewModel @Inject constructor(
             else if (initialTypeArg == "psiphon") app.slipnet.tunnel.aether.AetherConfig.newPsiphonNode()
             else if (initialTypeArg == "clash") app.slipnet.tunnel.clash.ClashConfig.newNode()
             else if (initialTypeArg == "wireguard") app.slipnet.tunnel.clash.ClashConfig.newWireGuardNode()
+            else if (initialTypeArg == "openvpn") app.slipnet.tunnel.govpn.GoVpnConfig.newOpenVpn()
+            else if (initialTypeArg == "l2tp") app.slipnet.tunnel.govpn.GoVpnConfig.newL2tp()
             else app.slipnet.tunnel.v2ray.V2rayNode()
         )
     )

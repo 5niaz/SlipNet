@@ -88,6 +88,7 @@ open class XrayCore(private val instanceName: String) {
         node.validate()?.let { return Result.failure(IllegalArgumentException(it)) }
         if (node.isAether) return startAether(context, node, listenPort, listenHost, upstream)
         if (node.isClash) return startClash(context, node, listenPort, listenHost, upstream)
+        if (node.isGoVpn) return startGoVpn(context, node, listenPort, listenHost, upstream)
         if (!waitForPortAvailable(listenPort)) {
             return Result.failure(RuntimeException("Port $listenPort is in use"))
         }
@@ -184,6 +185,26 @@ open class XrayCore(private val instanceName: String) {
 
     private var aether: app.slipnet.tunnel.aether.Aether.Instance? = null
     private var clash: app.slipnet.tunnel.clash.Clash.Instance? = null
+    private var govpn: app.slipnet.tunnel.govpn.GoVpn.Instance? = null
+
+    private fun startGoVpn(
+        context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
+        upstream: XrayConfigBuilder.Upstream?
+    ): Result<Unit> {
+        if (upstream != null) return Result.failure(RuntimeException(
+            app.slipnet.tunnel.govpn.GoVpn.label(node) + " can't run behind another chain layer yet; put it first in the chain"))
+        if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
+        val inst = app.slipnet.tunnel.govpn.GoVpn.Instance(instanceName)
+        govpn = inst
+        val r = inst.start(context, node, listenHost, listenPort) { line ->
+            if (debugLogging) Log.d(TAG, line)
+            recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
+        }
+        if (r.isFailure) { govpn = null; lastError = r.exceptionOrNull()?.message; return r }
+        Log.i(TAG, "${app.slipnet.tunnel.govpn.GoVpn.label(node)} ready, tunnel address ${inst.address ?: "?"}")
+        isReady = true
+        return Result.success(Unit)
+    }
 
     /** Proxy the Clash core uses right now (for Auto / Fallback), or null. */
     fun clashCurrent(): String? = clash?.current()
@@ -226,6 +247,10 @@ open class XrayCore(private val instanceName: String) {
     /** Validate a node with `xray run -test`. Returns null when OK, else the error text. */
     fun testConfig(context: Context, node: V2rayNode): String? {
         node.validate()?.let { return it }
+        if (node.isGoVpn) {
+            val p = app.slipnet.tunnel.govpn.GoVpn.probe(context, node)
+            return if (p.ok) null else (p.error ?: "No traffic through the tunnel")
+        }
         if (node.isClash) {
             val inst = app.slipnet.tunnel.clash.Clash.Instance("test-$instanceName")
             val lp = java.net.ServerSocket(0).use { it.localPort }
@@ -277,6 +302,7 @@ open class XrayCore(private val instanceName: String) {
     fun stop() {
         aether?.stop(); aether = null
         clash?.stop(); clash = null
+        govpn?.stop(); govpn = null
         process?.let { p ->
             try {
                 p.destroy()
@@ -290,7 +316,7 @@ open class XrayCore(private val instanceName: String) {
         isReady = false
     }
 
-    fun isRunning(): Boolean = process?.isAlive == true || aether?.isAlive() == true || clash?.isAlive() == true
+    fun isRunning(): Boolean = process?.isAlive == true || aether?.isAlive() == true || clash?.isAlive() == true || govpn?.isAlive() == true
 
     fun isClientHealthy(): Boolean = isRunning() && isReady
 

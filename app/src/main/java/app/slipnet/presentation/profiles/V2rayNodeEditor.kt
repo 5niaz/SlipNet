@@ -43,7 +43,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.slipnet.tunnel.v2ray.V2rayNode
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.sp
 
 /**
  * v2rayNG-style editor for one V2Ray/Xray server: protocol, server, transport,
@@ -141,6 +143,13 @@ fun V2rayNodeEditor(
                                 address = ""; port = 0
                             }
                         }
+                        if ((p == V2rayNode.PROTOCOL_OPENVPN || p == V2rayNode.PROTOCOL_L2TP) && (node.protocol != p || !customJson.contains("\"psk\""))) {
+                            security = V2rayNode.SEC_NONE
+                            customJson = (if (p == V2rayNode.PROTOCOL_OPENVPN) app.slipnet.tunnel.govpn.GoVpnConfig.newOpenVpn()
+                                else app.slipnet.tunnel.govpn.GoVpnConfig.newL2tp()).customJson
+                            address = ""; port = 0
+                            if (remark.isBlank()) remark = V2rayNode.protocolDisplayName(p)
+                        }
                         if (p == V2rayNode.PROTOCOL_AETHER) {
                             security = V2rayNode.SEC_NONE
                             if (customJson.isBlank() || !customJson.contains("\"scan\"")) {
@@ -166,6 +175,10 @@ fun V2rayNodeEditor(
             }
             if (node.isClash) {
                 ClashSection(node, ::upd)
+                return@Section
+            }
+            if (node.isGoVpn) {
+                GoVpnSection(node, ::upd)
                 return@Section
             }
 
@@ -265,7 +278,7 @@ fun V2rayNodeEditor(
             }
         }
 
-        if (!node.isCustom && !node.isMasque && !node.isAether && !node.isClash && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+        if (!node.isCustom && !node.isMasque && !node.isAether && !node.isClash && !node.isGoVpn && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
             Section("Security") {
                 if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
                     Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
@@ -309,7 +322,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (node.isClash) "Test connection" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
+            Text(if (node.isClash || node.isGoVpn) "Test connection" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -879,3 +892,121 @@ private fun WireGuardScanner(
 
 private const val PROTO_WG_CLASH = "wireguard-mihomo"
 private const val PROTO_PSIPHON = "psiphon-aether"
+
+/** OpenVPN (.ovpn) or L2TP/IPsec profile, with a VPN Gate scanner that really connects to each server. */
+@Composable
+private fun GoVpnSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val gc = app.slipnet.tunnel.govpn.GoVpnConfig
+    val latest by androidx.compose.runtime.rememberUpdatedState(node)
+    val o = gc.options(node)
+    val ovpnMode = gc.isOpenVpn(node)
+    fun set(f: app.slipnet.tunnel.govpn.GoVpnConfig.Options.() -> Unit) {
+        val n = gc.options(latest).copy().apply(f)
+        val w = gc.withOptions(latest, n)
+        upd { customJson = w.customJson; address = w.address; port = w.port }
+    }
+    var fileMsg by remember { mutableStateOf<String?>(null) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+            if (!gc.isOvpn(text)) fileMsg = "This file is not an OpenVPN client config"
+            else {
+                set { ovpn = text }
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+                if (!name.isNullOrBlank() && (latest.remark.isBlank() || latest.remark == "OpenVPN")) upd { remark = name }
+                fileMsg = "Loaded ${text.lines().size} lines"
+            }
+        } catch (e: Exception) { fileMsg = "Could not read the file: ${e.message}" }
+    }
+
+    if (ovpnMode) {
+        Hint("OpenVPN in user space (govpn core, MIT): no root, works next to the app's VPN. Single-file .ovpn configs with inline <ca> (and <cert>/<key>, <tls-auth>, <tls-crypt>).")
+        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Import .ovpn file") }
+        fileMsg?.let { Hint(it) }
+        OutlinedTextField(
+            value = o.ovpn, onValueChange = { v -> set { ovpn = v } },
+            label = { Text(".ovpn config") },
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp)
+        )
+        gc.firstRemote(o.ovpn)?.let { Hint("Server ${it.first}:${it.second} · ${gc.transport(o.ovpn).uppercase()}" + if (gc.needsUserPass(o.ovpn)) " · needs username/password" else "") }
+    } else {
+        Hint("L2TP/IPsec (IKEv1 PSK) in user space (govpn core, MIT): no root, also on Android 12+ where the system L2TP was removed. Plain L2TP without IPsec is not supported.")
+        Field("Server", o.server, "vpn.example.com or IP") { v -> set { server = v.trim() } }
+        Field("IPsec pre-shared key", o.psk, "vpn") { v -> set { psk = v } }
+    }
+    Field(if (ovpnMode) "Username (if the config asks)" else "Username", o.username, if (ovpnMode) "" else "vpn") { v -> set { username = v } }
+    Field(if (ovpnMode) "Password (if the config asks)" else "Password", o.password, if (ovpnMode) "" else "vpn") { v -> set { password = v } }
+    Field("DNS inside the tunnel", o.dns, "1.1.1.1,8.8.8.8") { v -> set { dns = v.trim() } }
+
+    // ---- VPN Gate scanner ----
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<app.slipnet.tunnel.govpn.GoVpn.Probe>>(emptyList()) }
+    var countries by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("30") }
+    var listUrl by remember { mutableStateOf(gc.VPNGATE_URL) }
+    var stop by remember { mutableStateOf(false) }
+    Text("Config scanner (VPN Gate)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Hint("Downloads the public VPN Gate server list (University of Tsukuba volunteer servers), then really connects to each one with ${if (ovpnMode) "OpenVPN" else "L2TP/IPsec"} and loads a page through it. If vpngate.net is blocked, connect another profile first: the list is then fetched through it.")
+    Field("Countries (optional)", countries, "JP,KR,US") { v -> countries = v.uppercase().replace(" ", "") }
+    Dropdown("Servers to test", count, listOf("15", "30", "60", "100"), { "$it servers" }) { v -> count = v }
+    Field("List URL", listUrl, gc.VPNGATE_URL) { v -> listUrl = v.trim() }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true; stop = false; results = emptyList(); status = "Downloading server list…"
+            scope.launch {
+                val msg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        val port = try {
+                            app.slipnet.data.local.datastore.PreferencesDataStore(context.applicationContext).proxyListenPort.first()
+                        } catch (_: Exception) { null }
+                        val csv = app.slipnet.tunnel.govpn.GoVpn.downloadList(listUrl.ifBlank { gc.VPNGATE_URL }, port)
+                        val all = gc.parseVpnGate(csv)
+                        status = "${all.size} servers in the list. Testing…"
+                        var tested = 0
+                        val r = app.slipnet.tunnel.govpn.GoVpn.scan(
+                            context, csv, ovpnMode, limit = count.toIntOrNull() ?: 30, concurrency = 5, countries = countries,
+                            onResult = { p ->
+                                tested++
+                                if (p.ok) results = (results + p).sortedBy { it.ms }
+                                status = "Tested $tested · working ${results.size}"
+                            }, cancel = { stop }
+                        )
+                        r.fold({ "Done: ${results.size} working of $tested tested" }, { "Scan failed: ${it.message}" })
+                    } catch (e: Exception) { "List download failed: ${e.message}" }
+                }
+                status = msg; busy = false
+            }
+        }, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
+            Text(if (busy) "Scanning…" else "Scan servers")
+        }
+        if (busy) OutlinedButton(onClick = { stop = true }) { Text("Stop") }
+    }
+    if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    status?.let { Hint(it) }
+    results.take(40).forEach { p ->
+        val cc = p.country ?: p.loc ?: ""
+        Row(
+            Modifier.fillMaxWidth().clickable {
+                val n = app.slipnet.tunnel.govpn.GoVpn.nodeFrom(p, ovpnMode)
+                upd { protocol = n.protocol; customJson = n.customJson; address = n.address; port = n.port; remark = n.remark }
+                status = "Using ${p.host} (${cc}). Save the profile to keep it."
+            }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("${gc.flag(cc)} ${p.host ?: "?"}  ${p.proto?.removePrefix("openvpn-")?.uppercase() ?: ""}", style = MaterialTheme.typography.bodyMedium)
+                Text("exit ${p.exitIp ?: "?"} · connect ${p.connectMs} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("${p.ms} ms", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (results.isNotEmpty()) Hint("Tap a server to use it in this profile.")
+}

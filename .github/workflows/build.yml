@@ -187,6 +187,26 @@ jobs:
           curl -fsSL -o app/src/main/assets/licenses/mihomo/LICENSE https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.34/LICENSE
           ls -la app/src/main/jniLibs/*/libmihomo.so
 
+      - name: Build OpenVPN / L2TP core (nilvpn on govpn, MIT)
+        env:
+          GOTOOLCHAIN: auto
+          CGO_ENABLED: "0"
+        run: |
+          GOVPN_COMMIT=a1ba8122fe2ae2e873e5a2ea1ccd5f4c5c9f9cdd
+          git clone -q https://github.com/bclswl0827/govpn.git /tmp/govpn
+          git -C /tmp/govpn checkout -q $GOVPN_COMMIT
+          mkdir -p /tmp/govpn/examples/nilvpn app/src/main/assets/licenses/govpn
+          cp tools/nilvpn/main.go /tmp/govpn/examples/nilvpn/main.go
+          # android/arm64 links without cgo; arm and amd64 need cgo on GOOS=android, so they are static linux builds
+          for t in arm64:arm64-v8a:android arm:armeabi-v7a:linux amd64:x86_64:linux; do
+            arch=$(echo $t | cut -d: -f1); abi=$(echo $t | cut -d: -f2); os=$(echo $t | cut -d: -f3)
+            mkdir -p app/src/main/jniLibs/$abi
+            (cd /tmp/govpn && GOOS=$os GOARCH=$arch GOARM=7 go build -trimpath -ldflags "-s -w" -o $GITHUB_WORKSPACE/app/src/main/jniLibs/$abi/libnilvpn.so ./examples/nilvpn)
+          done
+          cp /tmp/govpn/LICENSE app/src/main/assets/licenses/govpn/LICENSE
+          cp /tmp/govpn/THIRD_PARTY.md app/src/main/assets/licenses/govpn/THIRD_PARTY.md || true
+          ls -la app/src/main/jniLibs/*/libnilvpn.so
+
       - name: Build Full Release APK
         run: ./gradlew assembleFullRelease --no-daemon --stacktrace
 
@@ -224,6 +244,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0) with Psiphon (psiphon-tunnel-core, GPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0) with Psiphon (psiphon-tunnel-core, GPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, OpenVPN and L2TP/IPsec (govpn, MIT) with a VPN Gate scanner, chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

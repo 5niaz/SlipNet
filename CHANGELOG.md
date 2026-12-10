@@ -5,6 +5,21 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-27 — OpenVPN, L2TP/IPsec and VPN Gate scanner
+
+**فارسی**
+- پروتکل جدید OpenVPN: فایل ‎.ovpn‎ را ایمپورت یا پیست کن (با <ca>/<cert>/<key>/tls-auth/tls-crypt داخل فایل)، نام کاربری و رمز اختیاری. بدون روت و کنار VPN خود برنامه کار می‌کند.
+- پروتکل جدید L2TP/IPsec (کلید PSK، نام کاربری، رمز)؛ روی اندروید ۱۲ به بالا هم که L2TP سیستم حذف شده کار می‌کند. L2TP بدون IPsec پشتیبانی نمی‌شود.
+- اسکنر کانفیگ برای هر دو: لیست عمومی سرورهای VPN Gate دانلود می‌شود (اگر سایت فیلتر بود از طریق پروفایلی که وصل است)، به هر سرور واقعاً وصل می‌شود و یک صفحه از داخلش باز می‌کند؛ سالم‌ها با پینگ و IP خروج نشان داده می‌شوند و با یک لمس در پروفایل می‌نشینند. فیلتر کشور و تعداد سرور.
+- فایل ‎.ovpn‎ از دکمه ایمپورت صفحه اصلی هم وارد می‌شود. پینگ صفحه اصلی برای این دو پروتکل تست واقعی است.
+- فعلاً OpenVPN/L2TP فقط لایه اول زنجیره می‌تواند باشد.
+
+**English**
+- New core libnilvpn.so: tools/nilvpn/main.go built in CI on govpn (bclswl0827/govpn, MIT, pinned a1ba812), pure-Go userspace OpenVPN and L2TP/IPsec (IKEv1 PSK, NAT-T, L2TPv2, PPP MS-CHAPv2) on a gVisor stack, served as local SOCKS5 with CONNECT + UDP ASSOCIATE; DNS resolved inside the tunnel (UDP, TCP fallback); -bootstrap-dns for the server name on Android. Subcommands run / probe / scan. arm64 = GOOS=android, armv7 and x86_64 = static linux builds. License in assets/licenses/govpn.
+- V2rayNode protocols "openvpn" and "l2tp" (tunnel/govpn/GoVpnConfig.kt pure + GoVpn.kt runtime); XrayBridge.startGoVpn, testConfig = probe; Add tiles OpenVPN and L2TP; editor GoVpnSection with .ovpn file import and VPN Gate scanner (GoVpn.downloadList direct then via the app's SOCKS port; GoVpn.scan). ConfigImporter imports .ovpn files. Main-screen ping = real probe. Export full config gives the .ovpn.
+- Sandbox: VPN Gate OpenVPN (TCP) 9 of 12 and L2TP/IPsec 11 of 12 working (exit JP, 270 to 900 ms); SOCKS UDP DNS through L2TP OK.
+- Not chainable behind another layer yet (first layer only).
+
 ## v2.5.6-bridge-scanner-26 — Psiphon, NaiveProxy removed, tap-to-ping
 
 **فارسی**
