@@ -615,8 +615,12 @@ class MainViewModel @Inject constructor(
     // ── v2rayNG-style sharing: standard share links, QR, full Xray JSON, subscription ──
 
     private fun v2rayLinkOf(profile: ServerProfile): String? =
-        if (profile.tunnelType == app.slipnet.domain.model.TunnelType.VLESS && !profile.isLocked)
-            app.slipnet.tunnel.v2ray.V2rayLinks.toLink(profile.toV2rayNodeSafe()) else null
+        if (profile.tunnelType == app.slipnet.domain.model.TunnelType.VLESS && !profile.isLocked) {
+            val n = profile.toV2rayNodeSafe()
+            if (n.isSingBox) app.slipnet.tunnel.singbox.SingBoxConfig.options(n).content.trim()
+                .takeIf { it.contains("://") && it.lines().count { l -> l.isNotBlank() } == 1 }
+            else app.slipnet.tunnel.v2ray.V2rayLinks.toLink(n)
+        } else null
 
     private fun ServerProfile.toV2rayNodeSafe(): app.slipnet.tunnel.v2ray.V2rayNode =
         toV2rayNode().copy(remark = name)
@@ -645,6 +649,10 @@ class MainViewModel @Inject constructor(
             val o = app.slipnet.tunnel.govpn.GoVpnConfig.options(node)
             _uiState.value = if (app.slipnet.tunnel.govpn.GoVpnConfig.isOpenVpn(node)) _uiState.value.copy(exportedJson = o.ovpn)
                 else _uiState.value.copy(error = "L2TP profiles have no config file: server ${o.server}, PSK and user are in the profile")
+            return
+        }
+        if (node.isSingBox) {
+            _uiState.value = _uiState.value.copy(exportedJson = app.slipnet.tunnel.singbox.SingBoxConfig.options(node).content)
             return
         }
         if (node.isClash) {
@@ -732,7 +740,7 @@ class MainViewModel @Inject constructor(
     /** A Clash / WireGuard profile from a file takes the file's name (wg0.conf -> wg0). */
     private fun renameFromFile(p: ServerProfile, fileName: String, count: Int): ServerProfile {
         if (fileName.isBlank() || count != 1 || p.tunnelType != TunnelType.VLESS) return p
-        if (!p.v2rayConfig.contains("\"protocol\":\"clash\"") && !p.v2rayConfig.contains("\"protocol\":\"openvpn\"")) return p
+        if (!p.v2rayConfig.contains("\"protocol\":\"clash\"") && !p.v2rayConfig.contains("\"protocol\":\"openvpn\"") && !p.v2rayConfig.contains("\"protocol\":\"singbox\"")) return p
         val base = fileName.substringBeforeLast('.').ifBlank { return p }
         return try {
             val node = p.toV2rayNodeSafe()
@@ -993,8 +1001,17 @@ class MainViewModel @Inject constructor(
                             try { profile.toV2rayNode() } catch (_: Exception) { null } else null
                         val clashNode = vNode?.takeIf { it.isClash }
                         val goNode = vNode?.takeIf { it.isGoVpn }
-                        val target = if (clashNode != null || goNode != null) null else getSimplePingTarget(profile)
-                        val result = if (goNode != null) {
+                        val sbNode = vNode?.takeIf { it.isSingBox }
+                        val target = if (clashNode != null || goNode != null || sbNode != null) null else getSimplePingTarget(profile)
+                        val result = if (sbNode != null) {
+                            withContext(Dispatchers.IO) {
+                                val r = app.slipnet.tunnel.singbox.SingBox.testAll(appContext, sbNode)
+                                r.fold(
+                                    onSuccess = { l -> l.firstOrNull { it.delayMs != null }?.let { PingResult.Success(it.delayMs!!.toLong()) } ?: PingResult.Error("No outbound works") },
+                                    onFailure = { PingResult.Error(it.message?.take(25) ?: "Failed") }
+                                )
+                            }
+                        } else if (goNode != null) {
                             withContext(Dispatchers.IO) {
                                 val p = app.slipnet.tunnel.govpn.GoVpn.probe(appContext, goNode, timeoutSec = 15)
                                 if (p.ok) PingResult.Success(p.ms) else PingResult.Error(p.error?.take(25) ?: "Failed")

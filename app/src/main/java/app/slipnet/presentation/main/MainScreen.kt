@@ -987,6 +987,15 @@ fun MainScreen(
                         AddMenuGridItem(
                             modifier = tileMod,
                             icon = Icons.Default.Shield,
+                            title = "sing-box",
+                            onClick = {
+                                showAddMenu = false
+                                onNavigateToAddProfile("singbox")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Shield,
                             title = "OpenVPN",
                             onClick = {
                                 showAddMenu = false

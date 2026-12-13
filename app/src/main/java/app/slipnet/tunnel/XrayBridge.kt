@@ -88,6 +88,7 @@ open class XrayCore(private val instanceName: String) {
         node.validate()?.let { return Result.failure(IllegalArgumentException(it)) }
         if (node.isAether) return startAether(context, node, listenPort, listenHost, upstream)
         if (node.isClash) return startClash(context, node, listenPort, listenHost, upstream)
+        if (node.isSingBox) return startSingBox(context, node, listenPort, listenHost, upstream)
         if (node.isGoVpn) return startGoVpn(context, node, listenPort, listenHost, upstream)
         if (!waitForPortAvailable(listenPort)) {
             return Result.failure(RuntimeException("Port $listenPort is in use"))
@@ -186,6 +187,24 @@ open class XrayCore(private val instanceName: String) {
     private var aether: app.slipnet.tunnel.aether.Aether.Instance? = null
     private var clash: app.slipnet.tunnel.clash.Clash.Instance? = null
     private var govpn: app.slipnet.tunnel.govpn.GoVpn.Instance? = null
+    private var singbox: app.slipnet.tunnel.singbox.SingBox.Instance? = null
+
+    private fun startSingBox(
+        context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
+        upstream: XrayConfigBuilder.Upstream?
+    ): Result<Unit> {
+        if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
+        val inst = app.slipnet.tunnel.singbox.SingBox.Instance(instanceName)
+        singbox = inst
+        val r = inst.start(context, node, listenHost, listenPort, upstream) { line ->
+            if (debugLogging) Log.d(TAG, line)
+            recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
+        }
+        if (r.isFailure) { singbox = null; lastError = r.exceptionOrNull()?.message; return r }
+        Log.i(TAG, "sing-box core ready")
+        isReady = true
+        return Result.success(Unit)
+    }
 
     private fun startGoVpn(
         context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
@@ -254,6 +273,27 @@ open class XrayCore(private val instanceName: String) {
             lastTestInfo = if (p.ok) listOfNotNull("${p.ms} ms", app.slipnet.tunnel.finder.ProxyDelay.exitLabel(p.exitIp, p.loc)).joinToString(" · ") else null
             return if (p.ok) null else (p.error ?: "No traffic through the tunnel")
         }
+        if (node.isSingBox) {
+            val inst = app.slipnet.tunnel.singbox.SingBox.Instance("test-$instanceName")
+            val lp = java.net.ServerSocket(0).use { it.localPort }
+            val r = inst.start(context, node, "127.0.0.1", lp, null)
+            return try {
+                if (r.isFailure) r.exceptionOrNull()?.message ?: "sing-box core did not start"
+                else {
+                    var best: Long? = null; var err: String? = null
+                    repeat(2) {
+                        try { val ms = app.slipnet.tunnel.finder.ProxyDelay.httpViaSocks("127.0.0.1", lp, null, "cp.cloudflare.com", "/generate_204", 12000); best = minOf(best ?: ms, ms) }
+                        catch (e: Exception) { err = e.message }
+                    }
+                    if (best == null) "Core started but no outbound answered" + (err?.let { " ($it)" } ?: "")
+                    else {
+                        val exit = try { app.slipnet.tunnel.finder.ProxyDelay.exitViaSocks("127.0.0.1", lp, null, 10000) } catch (_: Exception) { null }
+                        lastTestInfo = listOfNotNull("$best ms", inst.current(), exit?.let { app.slipnet.tunnel.finder.ProxyDelay.exitLabel(it.first, it.second) }).joinToString(" · ")
+                        null
+                    }
+                }
+            } finally { inst.stop() }
+        }
         if (node.isClash) {
             val inst = app.slipnet.tunnel.clash.Clash.Instance("test-$instanceName")
             val lp = java.net.ServerSocket(0).use { it.localPort }
@@ -306,6 +346,7 @@ open class XrayCore(private val instanceName: String) {
         aether?.stop(); aether = null
         clash?.stop(); clash = null
         govpn?.stop(); govpn = null
+        singbox?.stop(); singbox = null
         process?.let { p ->
             try {
                 p.destroy()
@@ -319,7 +360,7 @@ open class XrayCore(private val instanceName: String) {
         isReady = false
     }
 
-    fun isRunning(): Boolean = process?.isAlive == true || aether?.isAlive() == true || clash?.isAlive() == true || govpn?.isAlive() == true
+    fun isRunning(): Boolean = process?.isAlive == true || aether?.isAlive() == true || clash?.isAlive() == true || govpn?.isAlive() == true || singbox?.isAlive() == true
 
     fun isClientHealthy(): Boolean = isRunning() && isReady
 

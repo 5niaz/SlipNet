@@ -169,6 +169,16 @@ class ConfigImporter @Inject constructor() {
             trimmedInput
         }
 
+        // sing-box JSON config (or outbound list) → one sing-box profile
+        if (app.slipnet.tunnel.singbox.SingBoxConfig.isSingBoxJson(expanded)) {
+            val node = app.slipnet.tunnel.singbox.SingBoxConfig.newNode("sing-box config",
+                app.slipnet.tunnel.singbox.SingBoxConfig.Options(content = expanded))
+            val err = node.validate()
+            val n = app.slipnet.tunnel.singbox.SingBoxConfig.entries(expanded).size
+            return if (err == null) ImportResult.Success(listOf(node.toProfile()), if (n > 1) listOf("$n outbounds in one sing-box profile (Auto picks the fastest)") else emptyList())
+            else ImportResult.Error(err)
+        }
+
         // Raw Xray JSON config → one "Custom JSON" V2Ray profile
         if (expanded.startsWith("{")) {
             val node = app.slipnet.tunnel.v2ray.V2rayNode(
@@ -217,6 +227,18 @@ class ConfigImporter @Inject constructor() {
 
         for ((index, line) in lines.withIndex()) {
             val trimmedLine = line.trim()
+
+            // tuic://, anytls://, hysteria:// → sing-box profile (Xray cannot run these)
+            if (app.slipnet.tunnel.singbox.SingBoxConfig.isSingBoxOnlyLink(trimmedLine)) {
+                try {
+                    val ob = app.slipnet.tunnel.singbox.SingBoxConfig.fromLink(trimmedLine)
+                    if (ob == null) warnings.add("Line ${index + 1}: Could not parse link, skipping")
+                    else profiles.add(app.slipnet.tunnel.singbox.SingBoxConfig.newNode(
+                        ob.optString("tag").ifBlank { ob.optString("type") + " " + ob.optString("server") },
+                        app.slipnet.tunnel.singbox.SingBoxConfig.Options(content = trimmedLine)).toProfile())
+                } catch (e: Exception) { warnings.add("Line ${index + 1}: ${e.message}") }
+                continue
+            }
 
             // V2Ray share links: vless://, vmess://, trojan://, ss://, socks://, hysteria2://, wireguard://
             if (app.slipnet.tunnel.v2ray.V2rayLinks.isShareLink(trimmedLine)) {

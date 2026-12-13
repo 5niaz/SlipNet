@@ -289,6 +289,7 @@ val ServerProfile.typeLabel: String
     }
     else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"openvpn\"")) "OpenVPN"
     else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"l2tp\"")) "L2TP/IPsec"
+    else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"singbox\"")) "sing-box"
     else if (tunnelType == TunnelType.VLESS && v2rayConfig.contains("\"protocol\":\"clash\"")) {
         if (v2rayConfig.contains("kind\\\":\\\"wireguard") || v2rayConfig.contains("[Interface]")) "WireGuard" else "Clash"
     }

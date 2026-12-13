@@ -150,6 +150,15 @@ fun V2rayNodeEditor(
                             address = ""; port = 0
                             if (remark.isBlank()) remark = V2rayNode.protocolDisplayName(p)
                         }
+                        if (p == V2rayNode.PROTOCOL_SINGBOX && !customJson.contains("\"userAgent\":\"sing")) {
+                            // keep what was in the form as a share link, when there is one
+                            val link = if (node.protocol in V2rayNode.STREAM_PROTOCOLS || node.protocol == V2rayNode.PROTOCOL_HYSTERIA2)
+                                app.slipnet.tunnel.v2ray.V2rayLinks.toLink(node) else null
+                            security = V2rayNode.SEC_NONE
+                            customJson = app.slipnet.tunnel.singbox.SingBoxConfig.toJson(app.slipnet.tunnel.singbox.SingBoxConfig.Options(content = link ?: ""))
+                            address = ""; port = 0
+                            if (remark.isBlank()) remark = "sing-box"
+                        }
                         if (p == V2rayNode.PROTOCOL_AETHER) {
                             security = V2rayNode.SEC_NONE
                             if (customJson.isBlank() || !customJson.contains("\"scan\"")) {
@@ -179,6 +188,10 @@ fun V2rayNodeEditor(
             }
             if (node.isGoVpn) {
                 GoVpnSection(node, ::upd)
+                return@Section
+            }
+            if (node.isSingBox) {
+                SingBoxSection(node, ::upd)
                 return@Section
             }
 
@@ -278,7 +291,7 @@ fun V2rayNodeEditor(
             }
         }
 
-        if (!node.isCustom && !node.isMasque && !node.isAether && !node.isClash && !node.isGoVpn && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
+        if (!node.isCustom && !node.isMasque && !node.isAether && !node.isClash && !node.isGoVpn && !node.isSingBox && node.protocol != V2rayNode.PROTOCOL_WIREGUARD) {
             Section("Security") {
                 if (node.protocol != V2rayNode.PROTOCOL_HYSTERIA2) {
                     Dropdown("TLS", node.security, V2rayNode.SECURITIES) { v -> upd { security = v } }
@@ -322,7 +335,7 @@ fun V2rayNodeEditor(
         OutlinedButton(onClick = onTest, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (node.isClash || node.isGoVpn) "Test connection" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
+            Text(if (node.isClash || node.isGoVpn || node.isSingBox) "Test connection" else if (node.isMasque) "Test MASQUE connection" else if (node.isAether) "Test Aether connection" else "Test config with Xray core")
         }
         testResult?.let { Hint(it) }
         error?.let {
@@ -1009,4 +1022,127 @@ private fun GoVpnSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
         }
     }
     if (results.isNotEmpty()) Hint("Tap a server to use it in this profile.")
+}
+
+@Composable
+private fun SingBoxSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val sc = app.slipnet.tunnel.singbox.SingBoxConfig
+    val latest by androidx.compose.runtime.rememberUpdatedState(node)
+    val o = sc.options(node)
+    fun set(change: app.slipnet.tunnel.singbox.SingBoxConfig.Options.() -> Unit) {
+        val n = sc.options(latest).copy().apply(change)
+        upd { customJson = sc.toJson(n) }
+    }
+    var useUrl by remember { mutableStateOf(o.url.isNotBlank()) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var delays by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    var tested by remember { mutableStateOf(false) }
+    val parsed = remember(o.content) { try { sc.parse(o.content) } catch (e: Exception) { emptyList<org.json.JSONObject>() to listOf(e.message ?: "invalid") } }
+    val entries = remember(parsed) { parsed.first.map { app.slipnet.tunnel.singbox.SingBoxConfig.Entry(it.optString("tag"), it.optString("type"), it.optString("server")) } }
+
+    suspend fun download(): String {
+        busy = true; status = "Downloading subscription…"
+        return try {
+            val agents = listOf(o.userAgent.ifBlank { "sing-box" }, "v2rayNG/1.10").distinct()
+            var last: Exception? = null
+            for (a in agents) {
+                try {
+                    val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.slipnet.tunnel.clash.Clash.download(o.url, a) }
+                    val n = sc.entries(text).size
+                    if (n > 0) { set { content = text; updatedAt = System.currentTimeMillis() }; delays = emptyMap(); tested = false; return "Subscription updated: $n outbounds" }
+                } catch (e: Exception) { last = e }
+            }
+            "✗ " + (last?.message ?: "No outbounds sing-box can use in this subscription")
+        } finally { busy = false }
+    }
+
+    val fileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = try { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (_: Exception) { null }
+            if (text.isNullOrBlank()) status = "Cannot read the file"
+            else { set { content = text; url = "" }; useUrl = false; delays = emptyMap(); tested = false; status = "Loaded ${sc.entries(text).size} outbounds" }
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(o.url) {
+        if (!(o.url.startsWith("http://") || o.url.startsWith("https://"))) return@LaunchedEffect
+        if (o.content.isNotBlank() && o.updatedAt > 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(1200)
+        status = download()
+    }
+
+    Hint("sing-box ${app.slipnet.tunnel.singbox.SingBox.VERSION} core: paste a sing-box JSON config (or its outbounds), share links (vless, vmess, trojan, ss, hysteria2, hysteria, tuic, anytls, socks, http), a base64 subscription, or use a subscription URL. Not affiliated with SagerNet.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        androidx.compose.material3.FilterChip(selected = !useUrl, onClick = { useUrl = false; set { url = "" } }, label = { Text("Paste / file") })
+        androidx.compose.material3.FilterChip(selected = useUrl, onClick = { useUrl = true }, label = { Text("Subscription URL") })
+    }
+    if (useUrl) {
+        Field("Subscription URL", o.url, "https://...") { v -> set { url = v.trim(); updatedAt = 0 } }
+        Field("User-Agent", o.userAgent, "sing-box") { v -> set { userAgent = v } }
+        OutlinedButton(enabled = !busy && o.url.isNotBlank(), onClick = { scope.launch { status = download() } }, modifier = Modifier.fillMaxWidth()) { Text("Update subscription now") }
+    } else {
+        OutlinedTextField(
+            value = o.content,
+            onValueChange = { v -> set { content = v } },
+            label = { Text("sing-box config / links") },
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = {
+                val t = clipboard.getText()?.text.orEmpty()
+                if (t.isBlank()) status = "Clipboard is empty" else { set { content = t }; delays = emptyMap(); tested = false; status = "Pasted" }
+            }, modifier = Modifier.weight(1f)) { Text("Paste") }
+            OutlinedButton(onClick = { fileLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Text("Open file") }
+        }
+    }
+    if (parsed.second.isNotEmpty()) Hint("Skipped: " + parsed.second.take(4).joinToString("; ") + if (parsed.second.size > 4) " …" else "")
+
+    Section("Outbounds (${entries.size})") {
+        if (entries.isEmpty()) Hint(if (o.content.isBlank()) "Paste a config or links, or open a file." else "No outbounds sing-box can use in this source.")
+        else {
+            val autoOn = o.mode != sc.MODE_SELECT || o.select.isBlank()
+            if (entries.size > 1) ProxyRow("⚡ Auto (fastest)", "URL test every 3 minutes", null, autoOn) { set { mode = sc.MODE_AUTO; select = "" } }
+            val shown = if (tested) entries.sortedWith(compareBy({ delays[it.tag] == null }, { delays[it.tag] ?: Int.MAX_VALUE })) else entries
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                for (e in shown.take(300)) {
+                    val d = delays[e.tag]
+                    ProxyRow(e.tag, e.type + (if (e.server.isNotBlank()) " · ${e.server}" else ""),
+                        d?.let { "$it ms" } ?: if (tested) "✗" else null,
+                        entries.size == 1 || (!autoOn && o.select == e.tag), failed = tested && d == null) {
+                        if (entries.size > 1) set { mode = sc.MODE_SELECT; select = e.tag }
+                    }
+                }
+            }
+        }
+    }
+
+    OutlinedButton(enabled = !busy && (o.content.isNotBlank() || o.url.isNotBlank()), onClick = {
+        busy = true; status = "Starting sing-box…"
+        scope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.slipnet.tunnel.singbox.SingBox.testAll(context, latest)
+            }
+            r.fold(
+                onSuccess = { list ->
+                    delays = list.associate { it.tag to it.delayMs }; tested = true
+                    val ok = list.count { it.delayMs != null }
+                    status = "$ok of ${list.size} outbounds work" + (list.firstOrNull { it.delayMs != null }?.let { " · fastest ${it.tag} (${it.delayMs} ms)" } ?: "")
+                },
+                onFailure = { status = "✗ ${it.message}" }
+            )
+            busy = false
+        }
+    }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.NetworkCheck, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Test all outbounds")
+    }
+    status?.let { Hint(it) }
 }

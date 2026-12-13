@@ -187,6 +187,25 @@ jobs:
           curl -fsSL -o app/src/main/assets/licenses/mihomo/LICENSE https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.34/LICENSE
           ls -la app/src/main/jniLibs/*/libmihomo.so
 
+      - name: Fetch sing-box core (SagerNet/sing-box v1.14.9, GPL-3.0)
+        run: |
+          S=https://github.com/SagerNet/sing-box/releases/download/v1.14.9
+          mkdir -p app/src/main/assets/licenses/sing-box
+          for t in arm64:arm64-v8a:b938e6e136bcf461d0c805a7f97499ee2cb19182df27d8f3af678a4601709b00 \
+                   arm:armeabi-v7a:da0279ff743ce54c5a532bf2e7ca46cdc9ae883c9fa63b7beeb93f2f14aa8b27 \
+                   amd64:x86_64:94d17f9606f7fd121f9b6180eb326adfe4d94a03d43b063c44b04ecc59df787b; do
+            src=$(echo $t | cut -d: -f1); abi=$(echo $t | cut -d: -f2); sum=$(echo $t | cut -d: -f3)
+            curl -fsSL -o /tmp/sb-$src.tgz $S/sing-box-1.14.9-android-$src.tar.gz
+            echo "$sum  /tmp/sb-$src.tgz" | sha256sum -c -
+            mkdir -p /tmp/sb-$src app/src/main/jniLibs/$abi
+            tar xzf /tmp/sb-$src.tgz -C /tmp/sb-$src
+            cp /tmp/sb-$src/*/sing-box app/src/main/jniLibs/$abi/libsingbox.so
+            chmod +x app/src/main/jniLibs/$abi/libsingbox.so
+            ls /tmp/sb-$src/*/
+          done
+          cp /tmp/sb-arm64/*/LICENSE app/src/main/assets/licenses/sing-box/LICENSE
+          ls -la app/src/main/jniLibs/*/libsingbox.so
+
       - name: Build OpenVPN / L2TP core (nilvpn on govpn, MIT)
         env:
           GOTOOLCHAIN: auto
@@ -245,6 +264,6 @@ jobs:
           tag_name: v2.5.6-bridge-scanner-${{ github.run_number }}
           name: Nilmah net 2.5.6 (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0) with Psiphon (psiphon-tunnel-core, GPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, OpenVPN and L2TP/IPsec (govpn, MIT) with a VPN Gate scanner, chains and Tor bridge scanner.
+          body: Nilmah net, a modified build of SlipNet (AGPL-3.0) with V2Ray (Xray) core, MASQUE (WARP, Masque-Generator method), Aether core (CluvexStudio, AGPL-3.0) with Psiphon (psiphon-tunnel-core, GPL-3.0), Clash core (mihomo, GPL-3.0) with WireGuard/AmneziaWG, sing-box core (SagerNet, GPL-3.0), OpenVPN and L2TP/IPsec (govpn, MIT) with a VPN Gate scanner, chains and Tor bridge scanner.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -5,6 +5,18 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-30 — sing-box core
+
+**فارسی**
+- هسته رسمی sing-box نسخه 1.14.9 (SagerNet، GPL-3.0) اضافه شد: کاشی «sing-box» در منوی افزودن و پروتکل «sing-box» در ویرایشگر.
+- ورودی: کانفیگ JSON سینگ‌باکس (یا فقط outbounds)، لینک‌های vless، vmess، trojan، ss، hysteria2، hysteria، tuic، anytls، socks، http، سابسکریپشن base64 یا لینک سابسکریپشن.
+- چند سرور در یک پروفایل: «Auto» سریع‌ترین را انتخاب می‌کند یا یکی را دستی انتخاب کن؛ دکمه تست همه.
+- قابل استفاده در زنجیره در هر لایه (از طریق SOCKS لایه قبلی، شامل tuic و hysteria2 با UDP).
+- لینک‌های tuic://، anytls:// و hysteria:// هنگام وارد کردن خودکار پروفایل sing-box می‌شوند.
+
+**English**
+- tunnel/singbox/{SingBoxConfig,SingBox}.kt: V2rayNode protocol "singbox", options JSON in customJson; libsingbox.so from official android tarballs (sha256 checked). Generated config: mixed inbound, urltest group, clash_api for delays, chain via socks detour. Sandbox: vless ws/reality, trojan grpc, ss2022, hy2, tuic, anytls, vmess httpupgrade all 204; chained tuic/hy2/reality/anytls through SOCKS all 204. Xray ws "?ed=" early data is dropped.
+
 ## v2.5.6-bridge-scanner-29 — real-world .ovpn files, exit flag and IP
 
 **فارسی**
