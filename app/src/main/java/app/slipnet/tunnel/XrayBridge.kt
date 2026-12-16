@@ -56,6 +56,13 @@ open class XrayCore(private val instanceName: String) {
     }
 
     private var process: Process? = null
+    /**
+     * Credentials the Xray SOCKS inbound requires (proxy auth on), or null.
+     * Only the Xray core enforces them; Clash/sing-box/Aether/nilvpn inbounds
+     * stay open and accept hev's user/pass greeting anyway.
+     */
+    @Volatile var localAuth: Pair<String, String>? = null
+        private set
     @Volatile var isReady = false
         private set
     @Volatile var lastError: String? = null
@@ -74,9 +81,12 @@ open class XrayCore(private val instanceName: String) {
         node: V2rayNode,
         listenPort: Int,
         listenHost: String = "127.0.0.1",
-        upstream: XrayConfigBuilder.Upstream? = null
+        upstream: XrayConfigBuilder.Upstream? = null,
+        /** Local proxy auth for the SOCKS inbound (Xray core only; see [localAuth]). */
+        auth: Pair<String, String>? = null
     ): Result<Unit> {
         stop()
+        localAuth = null
         isReady = false
         lastError = null
         recentLog.clear()
@@ -90,6 +100,7 @@ open class XrayCore(private val instanceName: String) {
         if (node.isClash) return startClash(context, node, listenPort, listenHost, upstream)
         if (node.isSingBox) return startSingBox(context, node, listenPort, listenHost, upstream)
         if (node.isGoVpn) return startGoVpn(context, node, listenPort, listenHost, upstream)
+        localAuth = auth?.takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
         if (!waitForPortAvailable(listenPort)) {
             return Result.failure(RuntimeException("Port $listenPort is in use"))
         }
@@ -133,7 +144,8 @@ open class XrayCore(private val instanceName: String) {
                 runNode, listenHost, listenPort, resolved,
                 logLevel = if (debugLogging) "info" else "warning",
                 forwardPort = findFreePort(),
-                upstream = upstream
+                upstream = upstream,
+                auth = localAuth
             )
             val cfgFile = File(workDir, if (instanceName == "default") "config.json" else "config-$instanceName.json")
             cfgFile.writeText(config)
@@ -372,9 +384,16 @@ open class XrayCore(private val instanceName: String) {
                 s.soTimeout = timeoutMs
                 val out = s.getOutputStream()
                 val inp = s.getInputStream()
-                out.write(byteArrayOf(5, 1, 0)); out.flush()
+                val auth = localAuth
+                out.write(if (auth != null) byteArrayOf(5, 1, 2) else byteArrayOf(5, 1, 0)); out.flush()
                 val greet = ByteArray(2)
-                if (inp.read(greet) != 2 || greet[1].toInt() != 0) return Result.failure(RuntimeException("SOCKS handshake failed"))
+                if (inp.read(greet) != 2) return Result.failure(RuntimeException("SOCKS handshake failed"))
+                if (greet[1].toInt() == 2 && auth != null) {
+                    val u = auth.first.toByteArray(); val p = auth.second.toByteArray()
+                    out.write(byteArrayOf(1, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p); out.flush()
+                    val ar = ByteArray(2)
+                    if (inp.read(ar) != 2 || ar[1].toInt() != 0) return Result.failure(RuntimeException("SOCKS auth failed"))
+                } else if (greet[1].toInt() != 0) return Result.failure(RuntimeException("SOCKS handshake failed"))
                 val host = "www.gstatic.com".toByteArray()
                 out.write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host + byteArrayOf(0, 80)); out.flush()
                 val rep = ByteArray(10)

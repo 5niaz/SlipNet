@@ -47,3 +47,29 @@ fun ServerProfile.withV2rayNode(node: V2rayNode): ServerProfile = copy(
 
 fun V2rayNode.toProfile(): ServerProfile =
     ServerProfile(name = remark.ifBlank { V2rayNode.protocolDisplayName(protocol) }).withV2rayNode(this)
+
+/**
+ * Name of the UDP-only transport this node's core dials its server with, or
+ * null when it can run over TCP. Such a node cannot sit behind a chain layer
+ * that only relays TCP (Tor, SSH, SOCKS5 bridge, DoH, Naive, DNS tunnels):
+ * those answer UDP ASSOCIATE with "command not supported".
+ * Clash / sing-box / custom JSON are not inspected (null).
+ */
+fun V2rayNode.udpOnlyTransport(): String? = when {
+    isAether -> {
+        val o = app.slipnet.tunnel.aether.AetherConfig.options(this)
+        when {
+            o.protocol == app.slipnet.tunnel.aether.AetherConfig.PSIPHON -> null
+            o.protocol == "wg" -> "Aether WireGuard"
+            o.protocol in setOf("masque", "mim", "gool") && !o.h2 -> "Aether MASQUE over HTTP/3"
+            else -> null
+        }
+    }
+    isClash || isSingBox || isGoVpn || isCustom -> null
+    isMasque -> if (mode == "h2") null else "MASQUE over HTTP/3 (QUIC)"
+    protocol == V2rayNode.PROTOCOL_HYSTERIA2 -> "Hysteria2 (QUIC)"
+    protocol == V2rayNode.PROTOCOL_WIREGUARD -> "WireGuard"
+    protocol in V2rayNode.STREAM_PROTOCOLS && network == V2rayNode.NET_KCP -> "mKCP"
+    protocol in V2rayNode.STREAM_PROTOCOLS && network == "quic" -> "QUIC"
+    else -> null
+}

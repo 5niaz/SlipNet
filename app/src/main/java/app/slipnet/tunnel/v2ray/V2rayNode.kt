@@ -251,7 +251,9 @@ object XrayConfigBuilder {
         resolvedAddress: String? = null,
         logLevel: String = "warning",
         forwardPort: Int = listenPort + 2,
-        upstream: Upstream? = null
+        upstream: Upstream? = null,
+        /** Local proxy auth (Settings → proxy auth): the SOCKS inbound then requires user/pass. */
+        auth: Pair<String, String>? = null
     ): String {
         // Xray 26 refuses VLESS/Trojan without TLS towards public addresses.
         // Many CDN configs (port 80, security=none) still rely on it, so dial
@@ -298,6 +300,9 @@ object XrayConfigBuilder {
         }
 
         if (upstream != null) applyUpstream(root, upstream, useForward && !node.isCustom)
+        // Single mode: answer tun2socks DNS (UDP/53) over TCP through the server too,
+        // so lookups work on servers that have UDP relay disabled.
+        else if (!node.isCustom) addDnsOverTcp(root)
 
         root.add("log", JsonObject().apply { addProperty("loglevel", logLevel) })
         // Our SOCKS inbound replaces whatever inbounds a custom config carried:
@@ -309,7 +314,17 @@ object XrayConfigBuilder {
                 addProperty("port", listenPort)
                 addProperty("protocol", "socks")
                 add("settings", JsonObject().apply {
-                    addProperty("auth", "noauth")
+                    if (auth != null && auth.first.isNotEmpty() && auth.second.isNotEmpty()) {
+                        addProperty("auth", "password")
+                        add("accounts", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("user", auth.first)
+                                addProperty("pass", auth.second)
+                            })
+                        })
+                    } else {
+                        addProperty("auth", "noauth")
+                    }
                     addProperty("udp", true)
                 })
                 add("sniffing", JsonObject().apply {
@@ -350,7 +365,6 @@ object XrayConfigBuilder {
                 })
             })
         })
-        val proxyTag = (outbounds.firstOrNull() as? JsonObject)?.get("tag")?.asString ?: "proxy"
         val routing = root.getAsJsonObject("routing") ?: JsonObject().also { root.add("routing", it) }
         val rules = routing.getAsJsonArray("rules") ?: JsonArray().also { routing.add("rules", it) }
         if (forwardMode) {
@@ -369,6 +383,18 @@ object XrayConfigBuilder {
                 sock.addProperty("dialerProxy", "chain-upstream")
             }
         }
+        addDnsOverTcp(root)
+    }
+
+    /**
+     * DNS from tun2socks (UDP/53 on the SOCKS inbound) is answered over TCP
+     * through the proxy outbound (first outbound), not relayed as UDP.
+     */
+    private fun addDnsOverTcp(root: JsonObject) {
+        val outbounds = root.getAsJsonArray("outbounds") ?: return
+        val proxyTag = (outbounds.firstOrNull() as? JsonObject)?.get("tag")?.asString ?: "proxy"
+        val routing = root.getAsJsonObject("routing") ?: JsonObject().also { root.add("routing", it) }
+        val rules = routing.getAsJsonArray("rules") ?: JsonArray().also { routing.add("rules", it) }
         outbounds.add(JsonObject().apply {
             addProperty("tag", "dns-out")
             addProperty("protocol", "dns")

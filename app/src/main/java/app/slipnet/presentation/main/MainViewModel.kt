@@ -474,7 +474,8 @@ class MainViewModel @Inject constructor(
             val host = preferencesDataStore.proxyListenAddress.first().let { if (it.isBlank() || it == "0.0.0.0" || it == "::") "127.0.0.1" else it }
             val port = preferencesDataStore.proxyListenPort.first()
             val auth = if (preferencesDataStore.proxyAuthEnabled.first())
-                preferencesDataStore.proxyAuthUsername.first() to preferencesDataStore.proxyAuthPassword.first() else null
+                (preferencesDataStore.proxyAuthUsername.first() to preferencesDataStore.proxyAuthPassword.first())
+                    .takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() } else null
             var exitText: String? = null
             val result = withContext(Dispatchers.IO) {
                 var best: Long? = null; var err: String? = null

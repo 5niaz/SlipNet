@@ -128,6 +128,7 @@ object TorSocksBridge {
         dnsExecutor = Executors.newFixedThreadPool(8)
 
         dnsCache.clear()
+        dnsFallback.reset()
 
         logd("Bridge stopped")
     }
@@ -598,81 +599,46 @@ object TorSocksBridge {
      * Forward DNS query as DNS-over-TCP through Tor's SOCKS5 CONNECT to 8.8.8.8:53.
      * Each call opens a new SOCKS5 connection (no persistent connections to keep it simple).
      */
-    private fun forwardDnsTcp(payload: ByteArray): ByteArray? {
-        var socket: Socket? = null
-        try {
-            // Connect to Tor SOCKS5
-            socket = Socket()
-            socket.connect(InetSocketAddress(torHost, torSocksPort), DNS_TIMEOUT_MS)
-            socket.soTimeout = DNS_TIMEOUT_MS
-            socket.tcpNoDelay = true
+    private val dnsFallback = DnsFallback(TAG, { logd(it) }) { ip, port, timeout ->
+        openViaTor(ip, port, timeout)
+    }
 
+    /** DNS through Tor: TCP/53 to 8.8.8.8 first, DoH on 443 when exits refuse port 53. */
+    private fun forwardDnsTcp(payload: ByteArray): ByteArray? =
+        dnsFallback.resolve(payload, "8.8.8.8", DNS_TIMEOUT_MS)
+
+    /** Open a stream through Tor's SOCKS5 to [ip]:[port] (IPv4). */
+    private fun openViaTor(ip: ByteArray, port: Int, timeoutMs: Int): Socket? {
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(torHost, torSocksPort), timeoutMs)
+            socket.soTimeout = timeoutMs
+            socket.tcpNoDelay = true
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
-
-            // SOCKS5 greeting (no auth)
-            output.write(byteArrayOf(0x05, 0x01, 0x00))
-            output.flush()
-
-            val greetResp = ByteArray(2)
-            input.readFully(greetResp)
-            if (greetResp[0] != 0x05.toByte()) {
-                logd("DNS: Tor SOCKS5 greeting failed")
-                return null
+            output.write(byteArrayOf(0x05, 0x01, 0x00)); output.flush()
+            val greet = ByteArray(2); input.readFully(greet)
+            if (greet[0] != 0x05.toByte() || greet[1] != 0x00.toByte()) {
+                logd("DNS: Tor SOCKS5 greeting failed"); socket.close(); return null
             }
-
-            // SOCKS5 CONNECT to 8.8.8.8:53
-            output.write(byteArrayOf(
-                0x05, 0x01, 0x00,       // VER, CMD=CONNECT, RSV
-                0x01,                    // ATYP=IPv4
-                8, 8, 8, 8,             // 8.8.8.8
-                0x00, 0x35              // port 53
-            ))
+            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x01) + ip +
+                byteArrayOf(((port shr 8) and 0xFF).toByte(), (port and 0xFF).toByte()))
             output.flush()
-
-            // Read CONNECT response
-            val connResp = ByteArray(4)
-            input.readFully(connResp)
+            val connResp = ByteArray(4); input.readFully(connResp)
             if (connResp[1] != 0x00.toByte()) {
-                logd("DNS: SOCKS5 CONNECT rejected (rep=${connResp[1]})")
-                return null
+                logd("DNS: Tor CONNECT to port $port rejected (rep=${connResp[1]})")
+                socket.close(); return null
             }
-
-            // Skip remaining response bytes based on address type
             when (connResp[3].toInt() and 0xFF) {
                 0x01 -> { val rest = ByteArray(6); input.readFully(rest) }
                 0x03 -> { val len = input.read(); val rest = ByteArray(len + 2); input.readFully(rest) }
                 0x04 -> { val rest = ByteArray(18); input.readFully(rest) }
             }
-
-            // Send DNS query as TCP (2-byte length prefix per RFC 1035 section 4.2.2)
-            output.write(byteArrayOf(
-                ((payload.size shr 8) and 0xFF).toByte(),
-                (payload.size and 0xFF).toByte()
-            ))
-            output.write(payload)
-            output.flush()
-
-            // Read DNS response (2-byte length prefix)
-            val respLenBuf = ByteArray(2)
-            input.readFully(respLenBuf)
-            val respLen = ((respLenBuf[0].toInt() and 0xFF) shl 8) or (respLenBuf[1].toInt() and 0xFF)
-
-            if (respLen <= 0 || respLen > 65535) {
-                logd("DNS: invalid response length: $respLen")
-                return null
-            }
-
-            val response = ByteArray(respLen)
-            input.readFully(response)
-
-            logd("DNS: resolved via Tor (${response.size} bytes)")
-            return response
+            return socket
         } catch (e: Exception) {
-            logd("DNS-over-TCP failed: ${e.message}")
+            logd("DNS: Tor connect to port $port failed: ${e.message}")
+            try { socket.close() } catch (_: Exception) {}
             return null
-        } finally {
-            try { socket?.close() } catch (_: Exception) {}
         }
     }
 

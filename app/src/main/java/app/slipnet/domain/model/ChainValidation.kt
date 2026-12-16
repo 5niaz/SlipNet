@@ -1,5 +1,8 @@
 package app.slipnet.domain.model
 
+import app.slipnet.tunnel.v2ray.toV2rayNode
+import app.slipnet.tunnel.v2ray.udpOnlyTransport
+
 /**
  * What a tunnel type provides when used as an intermediate layer in a chain.
  */
@@ -122,6 +125,13 @@ object ChainValidation {
         else -> true
     }
 
+    /** UDP-only transport of a V2Ray profile (see V2rayNode.udpOnlyTransport), or null. */
+    private fun udpOnlyTransportOf(profile: ServerProfile): String? = try {
+        profile.toV2rayNode().udpOnlyTransport()
+    } catch (_: Exception) {
+        null
+    }
+
     /**
      * Validate a chain of profiles. Returns null if valid, or an error message.
      */
@@ -159,6 +169,16 @@ object ChainValidation {
             val next = profiles[i + 1]
             if (!canConsumeInput(next.tunnelType, output)) {
                 return "${next.name} (${next.tunnelType.displayName}) cannot connect through ${p.name} (${p.tunnelType.displayName})"
+            }
+
+            // A V2Ray node whose transport is UDP-only needs UDP ASSOCIATE from the
+            // previous layer; only another V2Ray (Xray-family) layer provides it.
+            if (next.tunnelType == TunnelType.VLESS && p.tunnelType != TunnelType.VLESS) {
+                val udp = udpOnlyTransportOf(next)
+                if (udp != null) {
+                    return "${next.name}: $udp needs UDP, but ${p.name} (${p.tunnelType.displayName}) " +
+                        "only carries TCP. Use a TCP transport (e.g. TCP/WS/gRPC/xhttp, MASQUE HTTP/2) or put it first in the chain"
+                }
             }
         }
 

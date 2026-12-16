@@ -92,7 +92,17 @@ object SnowflakeBridge {
         val isAmp = bridgeLines.trim() == "SNOWFLAKE_AMP"
         val isSmart = bridgeLines.trim() == "SMART"
         // Use built-in Snowflake for: empty lines, AMP mode, or SMART fallback
-        val useSnowflakePt = bridgeLines.isBlank() || isAmp || isSmart
+        // Custom "snowflake ..." bridge lines also need the Snowflake PT (lyrebird
+        // doesn't speak snowflake). Read broker/front/ICE/uTLS from the first line.
+        val customSnowflakeArgs: Map<String, String>? = if (!isDirect && !isAmp && !isSmart && bridgeLines.isNotBlank()) {
+            bridgeLines.lines().map { it.trim() }
+                .map { if (it.lowercase().startsWith("bridge ")) it.substring(7).trim() else it }
+                .firstOrNull { it.lowercase().startsWith("snowflake ") }
+                ?.split("\\s+".toRegex())
+                ?.mapNotNull { tok -> tok.indexOf('=').takeIf { it > 0 }?.let { tok.substring(0, it).lowercase() to tok.substring(it + 1) } }
+                ?.toMap()
+        } else null
+        val useSnowflakePt = bridgeLines.isBlank() || isAmp || isSmart || customSnowflakeArgs != null
         val detectedTransport = when {
             isDirect -> "direct"
             useSnowflakePt -> "snowflake"
@@ -131,7 +141,7 @@ object SnowflakeBridge {
         return try {
             // Determine which lyrebird transports are needed
             val lyrebirdTransports = mutableListOf<String>()
-            if (!isDirect && !useSnowflakePt) {
+            if (!isDirect && (!useSnowflakePt || customSnowflakeArgs != null)) {
                 val lines = bridgeLines.lines().filter { it.isNotBlank() }.map { it.trim() }
                     .map { if (it.lowercase().startsWith("bridge ")) it.substring(7).trim() else it }
                 for (line in lines) {
@@ -150,6 +160,17 @@ object SnowflakeBridge {
                 val sfListenAddr = "$listenHost:$snowflakePort"
                 val newClient = if (isAmp) {
                     Snowflake.newClient(sfListenAddr, AMP_BROKER_URL, AMP_FRONT_DOMAIN, STUN_URLS, UTLS_CLIENT_ID, AMP_CACHE_URL)
+                } else if (customSnowflakeArgs != null) {
+                    val a = customSnowflakeArgs
+                    Log.i(TAG, "  Custom snowflake line: broker=${a["url"] ?: "default"}")
+                    Snowflake.newClient(
+                        sfListenAddr,
+                        a["url"] ?: BROKER_URL,
+                        a["fronts"] ?: a["front"] ?: FRONT_DOMAINS,
+                        a["ice"] ?: STUN_URLS,
+                        a["utls-imitate"] ?: UTLS_CLIENT_ID,
+                        a["ampcache"] ?: ""
+                    )
                 } else {
                     Snowflake.newClient(sfListenAddr, BROKER_URL, FRONT_DOMAINS, STUN_URLS, UTLS_CLIENT_ID, "")
                 }
@@ -167,7 +188,8 @@ object SnowflakeBridge {
                     Log.w(TAG, "Snowflake PT not listening, but client reports running")
                 }
                 Log.i(TAG, "Snowflake PT started on $sfListenAddr")
-            } else if (lyrebirdTransports.isNotEmpty()) {
+            }
+            if (lyrebirdTransports.isNotEmpty()) {
                 // Launch lyrebird ourselves using the managed transport protocol.
                 // This avoids relying on Tor's exec() which can fail on Android
                 // due to SELinux restrictions or permission issues.
@@ -593,7 +615,6 @@ object SnowflakeBridge {
             // Shorter keepalive to prevent HTTP-based transport idle timeouts
             // from closing the bridge connection between keepalive cells
             appendLine("KeepalivePeriod 30")
-            appendLine("NumEntryGuards 1")
             appendLine("ClientUseIPv4 1")
             // Must allow IPv6: webtunnel bridges use 2001:db8:: placeholder
             // addresses (PT connects via URL, not the IP, but Tor checks this
@@ -654,6 +675,15 @@ object SnowflakeBridge {
 
                 for (line in lines) {
                     val transport = line.split("\\s+".toRegex()).firstOrNull()?.lowercase() ?: continue
+                    if (transport == "snowflake") {
+                        // Our Go PT ignores per-line fingerprints and reaches the
+                        // broker's default bridge, so pin Tor to that bridge.
+                        if ("snowflake" !in transportsNeeded) {
+                            bridgeDirectives.appendLine("Bridge snowflake 192.0.2.3:80 $BRIDGE_FINGERPRINT")
+                        }
+                        transportsNeeded.add(transport)
+                        continue
+                    }
                     transportsNeeded.add(transport)
                     bridgeDirectives.appendLine("Bridge $line")
                 }

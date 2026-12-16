@@ -95,6 +95,9 @@ class SlipNetVpnService : VpnService() {
         private const val PREFS_NAME = "vpn_service_state"
         private const val PREF_LAST_PROFILE_ID = "last_profile_id"
         private const val PREF_WAS_CONNECTED = "was_connected"
+        private const val PREF_LAST_CHAIN_ID = "last_chain_id"
+        /** Socks5ProxyInstance id in front of a single Psiphon profile. */
+        private const val PSIPHON_FRONT_ID = "psiphon-front"
 
         // Auto-reconnect settings
         private const val AUTO_RECONNECT_MAX_RETRIES = 5
@@ -155,6 +158,12 @@ class SlipNetVpnService : VpnService() {
     private var isUserInitiatedDisconnect = false
     private var currentProfileName = ""
     private var currentChainId: Long = -1
+    /**
+     * Chain the user last connected (survives stopCurrentProxy(), which resets
+     * currentChainId), so auto-reconnect / service restart / boot retry bring
+     * the chain back instead of only its first profile. -1 for single profiles.
+     */
+    private var lastChainId: Long = -1
     /** Tunnel types active in the current chain (outermost first), for cleanup ordering. */
     private var activeChainLayers: List<TunnelType> = emptyList()
 
@@ -263,10 +272,14 @@ class SlipNetVpnService : VpnService() {
     private fun handleServiceRestart(flags: Int) {
         val wasConnected = prefs.getBoolean(PREF_WAS_CONNECTED, false)
         val lastProfileId = prefs.getLong(PREF_LAST_PROFILE_ID, -1)
+        val savedChainId = prefs.getLong(PREF_LAST_CHAIN_ID, -1)
 
-        Log.i(TAG, "Service restarted by system (flags=$flags, wasConnected=$wasConnected, lastProfileId=$lastProfileId)")
+        Log.i(TAG, "Service restarted by system (flags=$flags, wasConnected=$wasConnected, lastProfileId=$lastProfileId, lastChainId=$savedChainId)")
 
-        if (wasConnected && lastProfileId != -1L) {
+        if (wasConnected && savedChainId > 0) {
+            Log.i(TAG, "Attempting to auto-reconnect with chain $savedChainId")
+            connectChain(savedChainId)
+        } else if (wasConnected && lastProfileId != -1L) {
             Log.i(TAG, "Attempting to auto-reconnect with profile $lastProfileId")
             connect(lastProfileId)
         } else {
@@ -281,9 +294,10 @@ class SlipNetVpnService : VpnService() {
     private fun saveConnectionState(profileId: Long, connected: Boolean) {
         prefs.edit()
             .putLong(PREF_LAST_PROFILE_ID, profileId)
+            .putLong(PREF_LAST_CHAIN_ID, lastChainId)
             .putBoolean(PREF_WAS_CONNECTED, connected)
             .apply()
-        Log.d(TAG, "Saved connection state: profileId=$profileId, connected=$connected")
+        Log.d(TAG, "Saved connection state: profileId=$profileId, chainId=$lastChainId, connected=$connected")
     }
 
     /**
@@ -297,7 +311,46 @@ class SlipNetVpnService : VpnService() {
         Log.d(TAG, "Cleared connection state")
     }
 
+    /**
+     * Stop the current proxy and every process-level bridge/core. A previous
+     * service instance may have left listeners or child processes (Xray,
+     * mihomo, sing-box, Aether, Tor, DoH) alive even though currentTunnelType
+     * has been reset, which would keep proxyPort busy for the next start.
+     */
+    private fun stopAllTunnelProcesses() {
+        try { stopCurrentProxy() } catch (_: Exception) {}
+        try { HevSocks5Tunnel.stop() } catch (_: Exception) {}
+        try { HttpProxyServer.stop() } catch (_: Exception) {}
+        try { DnsttSocksBridge.stop() } catch (_: Exception) {}
+        try { SshTunnelBridge.stopAll() } catch (_: Exception) {}
+        try { SlipstreamSocksBridge.stop() } catch (_: Exception) {}
+        try { NaiveSocksBridge.stop() } catch (_: Exception) {}
+        try { TorSocksBridge.stop() } catch (_: Exception) {}
+        try { Socks5ProxyBridge.stopAll() } catch (_: Exception) {}
+        try { XrayBridge.stopAll() } catch (_: Exception) {}
+        try { DohBridge.stop() } catch (_: Exception) {}
+        try { NaiveBridge.stop() } catch (_: Exception) {}
+        try { SnowflakeBridge.stopClient() } catch (_: Exception) {}
+        try { DnsttBridge.stopClient() } catch (_: Exception) {}
+        try { VaydnsBridge.stopClient() } catch (_: Exception) {}
+        try { SoarBridge.stopClient() } catch (_: Exception) {}
+        try { SlipstreamBridge.stopClient() } catch (_: Exception) {}
+    }
+
+    /** Reconnect what the user had: the chain when one was active, else the profile. */
+    private fun reconnectLast(profileId: Long) {
+        val chainId = lastChainId
+        if (chainId > 0) {
+            Log.i(TAG, "Reconnecting chain $chainId")
+            connectChain(chainId)
+        } else {
+            connect(profileId)
+        }
+    }
+
     private fun connect(profileId: Long) {
+        // A single-profile connect replaces any chain
+        lastChainId = -1
         // Cancel stale state observer from a previous connection to prevent it
         // from calling stopSelf() while the new connection is starting.
         stateObserverJob?.cancel()
@@ -317,21 +370,7 @@ class SlipNetVpnService : VpnService() {
             // This handles the case where onDestroy() sent stop signals but
             // didn't wait for native code to release ports (e.g. abandoned Rust threads).
             withContext(Dispatchers.IO) {
-                try { stopCurrentProxy() } catch (_: Exception) {}
-                // Process-level singletons — a previous service instance may have left
-                // listeners alive even though currentTunnelType has been reset.
-                // Stop ALL bridge types to ensure ports are freed.
-                try { HevSocks5Tunnel.stop() } catch (_: Exception) {}
-                try { DnsttSocksBridge.stop() } catch (_: Exception) {}
-                try { SshTunnelBridge.stopAll() } catch (_: Exception) {}
-                try { SlipstreamSocksBridge.stop() } catch (_: Exception) {}
-                try { NaiveSocksBridge.stop() } catch (_: Exception) {}
-                try { TorSocksBridge.stop() } catch (_: Exception) {}
-                try { Socks5ProxyBridge.stopAll() } catch (_: Exception) {}
-                try { DnsttBridge.stopClient() } catch (_: Exception) {}
-                try { VaydnsBridge.stopClient() } catch (_: Exception) {}
-                try { SoarBridge.stopClient() } catch (_: Exception) {}
-                try { SlipstreamBridge.stopClient() } catch (_: Exception) {}
+                stopAllTunnelProcesses()
                 // Give native threads extra time to fully release ports after stop.
                 // Both Go (DNSTT/VayDNS) and Rust (Slipstream) may take a moment to close listeners.
                 delay(300)
@@ -598,7 +637,7 @@ class SlipNetVpnService : VpnService() {
                 Log.w(TAG, "Timed out waiting for previous disconnect (chain) — forcing cleanup")
             }
             withContext(Dispatchers.IO) {
-                try { stopCurrentProxy() } catch (_: Exception) {}
+                stopAllTunnelProcesses()
                 delay(300)
             }
 
@@ -626,6 +665,7 @@ class SlipNetVpnService : VpnService() {
             }
 
             currentChainId = chainId
+            lastChainId = chainId
             // Use first profile for connection state tracking
             val primaryProfile = profiles.first()
             currentProfileId = primaryProfile.id
@@ -753,11 +793,18 @@ class SlipNetVpnService : VpnService() {
         // Track started layers for cleanup on failure
         val startedLayers = mutableListOf<TunnelType>()
 
+        // establishVpnInterface()/needsSelfExclusion key on currentTunnelType:
+        // use the chain's final layer, not whatever the previous connection left.
+        currentTunnelType = profiles.last().tunnelType
+
         // Determine if VPN is needed before outermost layer
         val outermost = profiles.first()
         val needsVpnFirst = app.slipnet.domain.model.ChainValidation.needsVpnFirst(outermost.tunnelType)
 
         if (!isProxyOnly && needsVpnFirst) {
+            // Chain reconnect: release the previous TUN before building a new one
+            vpnInterface?.let { old -> try { old.close() } catch (_: Exception) {} }
+            vpnInterface = null
             vpnInterface = establishVpnInterface(dnsServer)
             if (vpnInterface == null) {
                 connectionManager.onVpnError("Failed to establish VPN interface")
@@ -955,7 +1002,9 @@ class SlipNetVpnService : VpnService() {
         // Start tun2socks on the final proxy port
         val tun2socksResult = vpnRepository.startTun2Socks(
             profiles.first(), vpnInterface!!,
-            udpModeOverride = if (profiles.last().tunnelType == TunnelType.VLESS) "udp" else null
+            // UDP mode and the non-DNS UDP reject follow the LAST layer (the one
+            // tun2socks talks to), not the first profile.
+            udpModeOverride = vpnRepository.defaultUdpMode(profiles.last())
         )
         if (tun2socksResult.isFailure) {
             connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
@@ -1314,15 +1363,28 @@ class SlipNetVpnService : VpnService() {
                     app.slipnet.domain.model.ChainValidation.outputType(prevLayerType) ==
                     app.slipnet.domain.model.LayerOutput.SOCKS5
                 ) {
+                    // Remote SOCKS creds only apply when the previous layer forwards raw
+                    // to a remote SOCKS server (DNS tunnels → Dante). Local bridges
+                    // (Socks5ProxyInstance, SSH, Tor, …) answer NO_AUTH, and Xray's
+                    // socks outbound with users drops the connection on 0x00.
+                    val passCreds = prevLayerType in setOf(
+                        TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS, TunnelType.SLIPSTREAM
+                    )
                     app.slipnet.tunnel.v2ray.XrayConfigBuilder.Upstream(
-                        prevHost, prevPort, prevProfile?.socksUsername, prevProfile?.socksPassword
+                        prevHost, prevPort,
+                        if (passCreds) prevProfile?.socksUsername else null,
+                        if (passCreds) prevProfile?.socksPassword else null
                     ).also { Log.i(TAG, "V2Ray[$layerIndex]: dialing through SOCKS5 ${it.host}:${it.port}") }
                 } else null
                 XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
                 val xray = XrayBridge.createInstance("chain-xray-$layerIndex")
-                withContext(Dispatchers.IO) {
-                    xray.start(this@SlipNetVpnService, profile.toV2rayNode(), layerPort, layerHost, up)
-                }
+                // Only the final layer faces tun2socks/other apps: protect it with
+                // the local proxy auth; intermediate layers stay noauth on 127.0.0.1.
+                startV2rayCore(
+                    xray, profile.toV2rayNode(), layerPort, layerHost, up,
+                    if (isLast) localProxyAuth() else null,
+                    frontPsiphon = isLast, frontId = "chain-psiphon-$layerIndex"
+                )
             }
             else -> Result.failure(Exception("${profile.tunnelType.displayName} cannot be used in a chain"))
         }
@@ -1358,7 +1420,11 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.DOH -> DohBridge.stop()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.stopAll()
-            TunnelType.VLESS -> XrayBridge.stopAll()
+            TunnelType.VLESS -> {
+                // Psiphon front bridges (chain-psiphon-N) are Socks5ProxyBridge instances
+                for (n in 0 until 4) Socks5ProxyBridge.stopInstance("chain-psiphon-$n")
+                XrayBridge.stopAll()
+            }
             else -> {}
         }
     }
@@ -3173,6 +3239,32 @@ class SlipNetVpnService : VpnService() {
      * TorSocksBridge handles CONNECT (chain to Tor SOCKS5) and FWD_UDP DNS
      * (DNS-over-TCP through Tor).
      */
+    /**
+     * "Bootstrapped 100%" only proves one circuit was built. Make sure a real
+     * exit stream works (up to ~60 s) so the VPN doesn't come up with no data,
+     * and log the reason when it doesn't.
+     */
+    private suspend fun verifyTorStreams(host: String, torSocksPort: Int) = withContext(Dispatchers.IO) {
+        val h = if (host == "0.0.0.0" || host.isBlank()) "127.0.0.1" else host
+        val deadline = System.currentTimeMillis() + 60_000
+        var attempt = 0
+        while (System.currentTimeMillis() < deadline) {
+            attempt++
+            try {
+                val ms = app.slipnet.tunnel.finder.ProxyDelay.httpViaSocks(
+                    h, torSocksPort, null, "cp.cloudflare.com", "/generate_204", 25_000
+                )
+                Log.i(TAG, "Tor stream check OK in $ms ms (attempt $attempt)")
+                return@withContext true
+            } catch (e: Exception) {
+                Log.w(TAG, "Tor stream check failed (attempt $attempt): ${e.message}")
+                delay(2000)
+            }
+        }
+        Log.e(TAG, "Tor bootstrapped but no exit stream works; bridges may be throttled")
+        false
+    }
+
     private suspend fun connectSnowflake(profile: app.slipnet.domain.model.ServerProfile, dnsServer: String) {
         // Route SMART profiles to the Smart Connect orchestrator
         if (profile.torBridgeLines.trim() == "SMART") {
@@ -3235,6 +3327,7 @@ class SlipNetVpnService : VpnService() {
             return
         }
         Log.i(TAG, "Tor bootstrapped successfully")
+        verifyTorStreams(proxyHost, torSocksPort)
 
         // Step 3: Verify bridge is listening
         if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
@@ -3393,6 +3486,57 @@ class SlipNetVpnService : VpnService() {
      *   -> SniFragmentForwarder (proxyPort+1) -> CDN IP:443
      *     -> TLS (fragmented ClientHello) -> WebSocket -> VLESS -> CDN -> Server
      */
+    /** Local proxy auth credentials when enabled and both fields are set, else null. */
+    private suspend fun localProxyAuth(): Pair<String, String>? {
+        if (!preferencesDataStore.proxyAuthEnabled.first()) return null
+        val u = preferencesDataStore.proxyAuthUsername.first()
+        val p = preferencesDataStore.proxyAuthPassword.first()
+        return if (u.isNotEmpty() && p.isNotEmpty()) u to p else null
+    }
+
+    /**
+     * Start a V2Ray-family core on [port]. Psiphon (Aether --psiphon-only) only
+     * forwards to Psiphon's CONNECT-only SOCKS, so it runs on an internal port
+     * behind a Socks5ProxyInstance that answers hev's FWD_UDP DNS as
+     * DNS-over-TCP through CONNECT (hev then uses udpMode "tcp", see
+     * VpnRepositoryImpl.defaultUdpMode). [frontPsiphon] is false for
+     * intermediate chain layers, whose next layer only uses CONNECT.
+     */
+    private suspend fun startV2rayCore(
+        core: app.slipnet.tunnel.XrayCore,
+        node: app.slipnet.tunnel.v2ray.V2rayNode,
+        port: Int,
+        host: String,
+        upstream: app.slipnet.tunnel.v2ray.XrayConfigBuilder.Upstream?,
+        auth: Pair<String, String>?,
+        frontPsiphon: Boolean,
+        frontId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!(frontPsiphon && app.slipnet.tunnel.aether.AetherConfig.isPsiphon(node))) {
+            return@withContext core.start(this@SlipNetVpnService, node, port, host, upstream, auth)
+        }
+        val internal = try { java.net.ServerSocket(0).use { it.localPort } } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+        val r = core.start(this@SlipNetVpnService, node, internal, "127.0.0.1", upstream, null)
+        if (r.isFailure) return@withContext r
+        val dns = preferencesDataStore.getEffectiveRemoteDns().first()
+        val front = Socks5ProxyBridge.createInstance(frontId)
+        front.debugLogging = preferencesDataStore.debugLogging.first()
+        Log.i(TAG, "Psiphon: core on 127.0.0.1:$internal, SOCKS bridge (DNS over TCP) on $host:$port")
+        val fr = front.start(
+            remoteHost = "127.0.0.1", remotePort = internal,
+            remoteUsername = null, remotePassword = null,
+            listenPort = port, listenHost = host, dnsHost = dns,
+            localAuthUsername = auth?.first, localAuthPassword = auth?.second
+        )
+        if (fr.isFailure) {
+            Socks5ProxyBridge.stopInstance(frontId)
+            core.stop()
+        }
+        fr
+    }
+
     private suspend fun connectVless(profile: app.slipnet.domain.model.ServerProfile, dnsServer: String) {
         val proxyPort = preferencesDataStore.proxyListenPort.first()
         val proxyHost = preferencesDataStore.proxyListenAddress.first()
@@ -3401,6 +3545,7 @@ class SlipNetVpnService : VpnService() {
 
         fun fail(msg: String) {
             connectionManager.onVpnError(msg)
+            Socks5ProxyBridge.stopInstance(PSIPHON_FRONT_ID)
             XrayBridge.stopAll()
             vpnInterface?.close()
             vpnInterface = null
@@ -3421,9 +3566,10 @@ class SlipNetVpnService : VpnService() {
 
         // Step 2: Start Xray core with a local SOCKS5 inbound
         XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
-        val bridgeResult = withContext(Dispatchers.IO) {
-            XrayBridge.start(this@SlipNetVpnService, node, proxyPort, proxyHost)
-        }
+        val bridgeResult = startV2rayCore(
+            XrayBridge, node, proxyPort, proxyHost, null, localProxyAuth(),
+            frontPsiphon = true, frontId = PSIPHON_FRONT_ID
+        )
         if (bridgeResult.isFailure) {
             fail(bridgeResult.exceptionOrNull()?.message ?: "Failed to start Xray")
             return
@@ -4362,8 +4508,10 @@ class SlipNetVpnService : VpnService() {
                 }
 
                 // Save chain state before stopCurrentProxy clears it
-                val savedChainId = currentChainId
-                val wasChain = activeChainLayers.isNotEmpty()
+                // (kill switch / earlier failures may already have run stopCurrentProxy,
+                // which clears both; lastChainId still names the active chain)
+                val savedChainId = if (currentChainId > 0) currentChainId else lastChainId
+                val wasChain = activeChainLayers.isNotEmpty() || lastChainId > 0
 
                 // Stop proxy on IO but keep HevSocks5Tunnel (tun2socks) running.
                 // The TUN interface stays alive and tun2socks will retry connections
@@ -4989,6 +5137,32 @@ class SlipNetVpnService : VpnService() {
                             val snowflakePtPort = proxyPort + 2
                             vpnRepository.startSnowflakeProxy(profile, snowflakePtPort, torSocksPort, proxyPort)
                         }
+                        // Same start as connectVless (incl. local proxy auth / Psiphon front bridge)
+                        TunnelType.VLESS -> {
+                            XrayBridge.debugLogging = preferencesDataStore.debugLogging.first()
+                            startV2rayCore(
+                                XrayBridge, profile.toV2rayNode(), proxyPort, proxyHost, null, localProxyAuth(),
+                                frontPsiphon = true, frontId = PSIPHON_FRONT_ID
+                            )
+                        }
+                        // Same start as connectSocks5
+                        TunnelType.SOCKS5 -> {
+                            val auth = localProxyAuth()
+                            Socks5ProxyBridge.debugLogging = preferencesDataStore.debugLogging.first()
+                            withContext(Dispatchers.IO) {
+                                Socks5ProxyBridge.start(
+                                    remoteHost = profile.domain,
+                                    remotePort = profile.socks5ServerPort,
+                                    remoteUsername = profile.socksUsername,
+                                    remotePassword = profile.socksPassword,
+                                    listenPort = proxyPort,
+                                    listenHost = proxyHost,
+                                    dnsHost = remoteDns,
+                                    localAuthUsername = auth?.first,
+                                    localAuthPassword = auth?.second
+                                )
+                            }
+                        }
                         else -> Result.success(Unit) // handled above
                     }
                     if (proxyResult.isFailure) {
@@ -4997,8 +5171,10 @@ class SlipNetVpnService : VpnService() {
                         return@launch
                     }
 
-                    // Wait for proxy to be ready
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 50)) {
+                    // Wait for proxy to be ready (V2Ray-family cores can take seconds)
+                    val readyAttempts = if (currentTunnelType == TunnelType.VLESS) 100 else 20
+                    val readyDelay = if (currentTunnelType == TunnelType.VLESS) 100L else 50L
+                    if (!waitForProxyReady(proxyPort, maxAttempts = readyAttempts, delayMs = readyDelay)) {
                         Log.e(TAG, "Proxy failed to restart")
                         handleTunnelFailure("failed to reconnect after network change")
                         return@launch
@@ -5207,6 +5383,7 @@ class SlipNetVpnService : VpnService() {
             }
             TunnelType.VLESS -> {
                 Log.d(TAG, "Stopping VLESS bridge")
+                Socks5ProxyBridge.stopInstance(PSIPHON_FRONT_ID)
                 XrayBridge.stopAll()
             }
             TunnelType.SOAR -> {
@@ -5256,6 +5433,19 @@ class SlipNetVpnService : VpnService() {
             return false
         }
 
+        // Chain: every layer must be alive, not just the final one (a dead
+        // outer layer leaves the last one "healthy" with zero throughput).
+        val layers = activeChainLayers
+        if (layers.isNotEmpty()) {
+            for ((i, type) in layers.withIndex()) {
+                if (!chainLayerHealthy(type, i)) {
+                    Log.w(TAG, "Chain layer $i (${type.displayName}) is not healthy")
+                    return false
+                }
+            }
+            return true
+        }
+
         return when (currentTunnelType) {
             TunnelType.SLIPSTREAM -> SlipstreamBridge.isClientHealthy() && SlipstreamSocksBridge.isClientHealthy()
             TunnelType.SLIPSTREAM_SSH -> SlipstreamBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
@@ -5277,6 +5467,26 @@ class SlipNetVpnService : VpnService() {
         }
     }
 
+
+    /**
+     * Health of one chain layer, checking the instance the chain actually
+     * started (chain SSH/SOCKS5/Xray layers are named instances, not the
+     * default singletons). Only the core process is checked for types whose
+     * helper bridge is started only when the layer is last.
+     */
+    private fun chainLayerHealthy(type: TunnelType, index: Int): Boolean = when (type) {
+        TunnelType.DNSTT, TunnelType.NOIZDNS -> DnsttBridge.isClientHealthy()
+        TunnelType.VAYDNS -> VaydnsBridge.isClientHealthy()
+        TunnelType.SOAR -> SoarBridge.isClientHealthy()
+        TunnelType.SLIPSTREAM -> SlipstreamBridge.isClientHealthy()
+        TunnelType.SSH -> SshTunnelBridge.getInstance("chain-ssh-$index")?.isClientHealthy() ?: false
+        TunnelType.NAIVE -> NaiveBridge.isClientHealthy()
+        TunnelType.SNOWFLAKE -> SnowflakeBridge.isClientHealthy() && TorSocksBridge.isClientHealthy()
+        TunnelType.DOH -> DohBridge.isClientHealthy()
+        TunnelType.SOCKS5 -> Socks5ProxyBridge.getInstance("chain-socks5-$index")?.isClientHealthy() ?: false
+        TunnelType.VLESS -> XrayBridge.anyRunning() && XrayBridge.allHealthy()
+        else -> true
+    }
 
     /**
      * Resolve a resolver host to a numeric IP for [Builder.addDnsServer].
@@ -5772,7 +5982,7 @@ class SlipNetVpnService : VpnService() {
             // reuses the resolvers already on the profile instead of running
             // a fresh E2E scan on every network blip.
             vpnRepository.setAutoReconnect(true)
-            connect(profileId)
+            reconnectLast(profileId)
         }
     }
 
@@ -5830,7 +6040,7 @@ class SlipNetVpnService : VpnService() {
                     unregisterBootNetworkCallback()
                     serviceScope.launch {
                         if (!isUserInitiatedDisconnect) {
-                            connect(profileId)
+                            reconnectLast(profileId)
                         }
                     }
                 }
@@ -5861,7 +6071,7 @@ class SlipNetVpnService : VpnService() {
             if (hasInternet) {
                 Log.i(TAG, "Network available after boot retry delay, attempting connection")
                 unregisterBootNetworkCallback()
-                connect(profileId)
+                reconnectLast(profileId)
             } else {
                 Log.i(TAG, "Network still unavailable, scheduling next boot retry")
                 enterBootRetryMode(profileId, "network still unavailable", needsCleanup = false)

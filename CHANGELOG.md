@@ -5,6 +5,26 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-31 — full review: chains, auth, UDP, DNS, Tor
+
+**فارسی**
+- با «احراز هویت پراکسی» روشن، پروفایل‌های V2Ray (Xray) وصل می‌شدند ولی دیتا رد نمی‌شد؛ درست شد و ورودی SOCKS خود Xray هم حالا رمز دارد.
+- زنجیره SOCKS5 ← V2Ray وصل نمی‌شد؛ درست شد.
+- UDP (QUIC، تماس صوتی، بازی) برای V2Ray/sing-box/Clash دیگر بسته نمی‌شود.
+- با عوض شدن وای‌فای/دیتا، اتصال V2Ray و SOCKS5 تکی دیگر قطع نمی‌شود.
+- بعد از قطعی یا ری‌استارت، زنجیره کامل دوباره وصل می‌شود (نه فقط لایه اول). سلامت همه لایه‌ها چک می‌شود. رابط VPN قبلی بسته می‌شود.
+- زنجیره‌هایی که پروتکل فقط-UDP (Hysteria2، WireGuard، MASQUE h3، mKCP، QUIC) را بعد از Tor/SSH/SOCKS5 می‌گذارند با پیام واضح رد می‌شوند.
+- DNS در SOCKS5 و Tor: اگر پراکسی پورت 53 را ببندد (دلیل کار نکردن مرورگر)، خودکار DNS-over-HTTPS روی 443 استفاده می‌شود.
+- Psiphon در حالت VPN: DNS از طریق TCP. DNS پروفایل V2Ray تکی از طریق TCP.
+- Tor: بعد از بوت، یک درخواست واقعی تست می‌شود (در لاگ)؛ NumEntryGuards 1 حذف شد؛ پل‌های سفارشی snowflake حالا کار می‌کنند.
+- قبل از اتصال، پروسه‌های باقی‌مانده بسته می‌شوند (خطای «پورت در حال استفاده»).
+
+**English**
+- Audit fixes: Xray socks inbound auth when proxy auth is on; SOCKS5->V2Ray chain creds only for DNS-tunnel predecessors; no UDP reject for V2Ray family (chain uses last layer's mode); network-change restart for single V2Ray/SOCKS5; chain id persisted for reconnect; all-layer chain health; chain VPN type from last layer; old TUN closed; stopAllTunnelProcesses before connect; ChainValidation rejects UDP-only transports after non-V2Ray layers; Psiphon fronted by Socks5ProxyInstance for TCP DNS; Xray single-profile DNS via TCP.
+- tunnel/DnsFallback.kt: DNS-over-TCP/53, falls back to DoH (RFC 8484) on 443 via the same proxy (sandbox: proxy blocking port 53 -> DoH answers).
+- Tor: verifyTorStreams after bootstrap, NumEntryGuards removed, custom snowflake bridge lines start the Snowflake PT. Sandbox: user's obfs4+webtunnel bridges bootstrap 100% and pass HTTP via TorSocksBridge.
+- Not device-tested; VPN service changes first compiled in CI.
+
 ## v2.5.6-bridge-scanner-30 — sing-box core
 
 **فارسی**

@@ -22,6 +22,7 @@ import app.slipnet.tunnel.HevSocks5Tunnel
 import app.slipnet.tunnel.ResolverConfig
 import app.slipnet.tunnel.SlipstreamBridge
 import app.slipnet.tunnel.SoarBridge
+import app.slipnet.tunnel.v2ray.toV2rayNode
 import app.slipnet.tunnel.DnsttSocksBridge
 import app.slipnet.tunnel.SlipstreamSocksBridge
 import app.slipnet.tunnel.NaiveBridge
@@ -987,8 +988,11 @@ class VpnRepositoryImpl @Inject constructor(
         // Local proxy auth: hev-socks5-tunnel authenticates with the bridge
         val proxyAuthEnabled = preferencesDataStore.proxyAuthEnabled.first()
         val enableUdpTunneling = true
-        val socksUsername = if (proxyAuthEnabled) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val socksPassword = if (proxyAuthEnabled) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
+        var socksUsername = if (proxyAuthEnabled) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
+        var socksPassword = if (proxyAuthEnabled) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
+        // Bridges/Xray only enforce auth when both are set; a half-filled pair
+        // would make hev offer only user/pass to an inbound that is noauth.
+        if (socksUsername == null || socksPassword == null) { socksUsername = null; socksPassword = null }
 
         val mtu = try { preferencesDataStore.vpnMtu.first() } catch (_: Exception) { PreferencesDataStore.DEFAULT_MTU }
 
@@ -1005,7 +1009,10 @@ class VpnRepositoryImpl @Inject constructor(
         // (e.g. WhatsApp) fall back to TCP instantly instead of waiting for
         // silent-drop timeouts. DOH is excluded because DohBridge forwards
         // non-DNS UDP directly via DatagramSocket.
-        val rejectNonDnsUdp = profile.tunnelType != TunnelType.DOH
+        // UDP ASSOCIATE cores (Xray/sing-box/mihomo/aether/nilvpn) relay real UDP,
+        // so only reject when the proxy cannot carry it (FWD_UDP bridges: DNS only).
+        val effUdpMode = udpModeOverride ?: defaultUdpMode(profile)
+        val rejectNonDnsUdp = profile.tunnelType != TunnelType.DOH && effUdpMode != "udp"
 
         val hevResult = HevSocks5Tunnel.start(
             tunFd = pfd,
@@ -1020,7 +1027,7 @@ class VpnRepositoryImpl @Inject constructor(
             disableQuic = disableQuic,
             rejectNonDnsUdp = rejectNonDnsUdp,
             // Xray's SOCKS inbound speaks standard UDP ASSOCIATE, not FWD_UDP
-            udpMode = udpModeOverride ?: if (profile.tunnelType == TunnelType.VLESS) "udp" else "tcp"
+            udpMode = effUdpMode
         )
 
         return if (hevResult.isSuccess) {
@@ -1037,6 +1044,16 @@ class VpnRepositoryImpl @Inject constructor(
             Result.failure(Exception(error))
         }
     }
+
+    /**
+     * hev UDP mode for a profile that is the last hop in front of tun2socks:
+     * "udp" (standard UDP ASSOCIATE) for V2Ray-family cores, "tcp" (FWD_UDP,
+     * DNS only) for the Kotlin bridges. Psiphon (Aether --psiphon-only) is
+     * CONNECT-only and sits behind Socks5ProxyBridge, so it gets "tcp" too.
+     */
+    fun defaultUdpMode(profile: ServerProfile): String =
+        if (profile.tunnelType == TunnelType.VLESS &&
+            !app.slipnet.tunnel.aether.AetherConfig.isPsiphon(profile.toV2rayNode())) "udp" else "tcp"
 
     /**
      * Stop the currently running proxy (Slipstream, DNSTT, or SSH).
