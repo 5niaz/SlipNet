@@ -134,6 +134,16 @@ object Aether {
             if (!isAvailable(context)) return Result.failure(RuntimeException("Aether core is not in this build for this CPU"))
             val psiphon = AetherConfig.options(node).protocol == AetherConfig.PSIPHON
             if (psiphon && !psiphonAvailable(context)) return Result.failure(RuntimeException("Psiphon core is not in this build for this CPU"))
+            if (psiphon) {
+                // A previous app process may have died leaving this instance's Aether/Psiphon
+                // alive (holding the datastore lock and a tunnel): kill them first.
+                val pdir = File(idDir(context), "psiphon-" + name.replace(Regex("[^A-Za-z0-9_-]"), "_")).absolutePath
+                val stale = app.slipnet.tunnel.ProcTree.pidsWithArgUnder(pdir)
+                if (stale.isNotEmpty()) {
+                    Log.w(TAG, "[$name] killing stale psiphon/aether processes: $stale")
+                    app.slipnet.tunnel.ProcTree.kill(stale)
+                }
+            }
             val cmd = command(context, node, listenHost, listenPort, upstream, scanMode, forceScan, name)
             Log.i(TAG, "[$name] starting: " + cmd.drop(1).joinToString(" "))
             val pb = ProcessBuilder(cmd).directory(idDir(context)).redirectErrorStream(true)
@@ -178,7 +188,24 @@ object Aether {
 
         fun stop() {
             process?.let { p ->
-                try { p.destroy(); Thread.sleep(300); if (p.isAlive) p.destroyForcibly() } catch (_: Exception) {}
+                // Aether spawns Psiphon as a child: note the tree first, give Aether up to
+                // 2 s to stop it cleanly (SIGTERM), then SIGKILL whatever is left so a
+                // Psiphon grandchild never outlives the stop.
+                val kids = try {
+                    app.slipnet.tunnel.ProcTree.pidOf(p)?.let { app.slipnet.tunnel.ProcTree.descendants(it) } ?: emptyList()
+                } catch (_: Exception) { emptyList() }
+                try {
+                    p.destroy()
+                    val maxWait = if (kids.isNotEmpty()) 2000 else 300
+                    var waited = 0
+                    while (p.isAlive && waited < maxWait) { Thread.sleep(100); waited += 100 }
+                    if (p.isAlive) p.destroyForcibly()
+                } catch (_: Exception) {}
+                val left = kids.filter { app.slipnet.tunnel.ProcTree.isAlive(it) }
+                if (left.isNotEmpty()) {
+                    Log.w(TAG, "[$name] killing leftover child processes: $left")
+                    app.slipnet.tunnel.ProcTree.kill(left)
+                }
             }
             process = null
             listening = false

@@ -774,14 +774,17 @@ class VpnRepositoryImpl @Inject constructor(
         profile: ServerProfile,
         portOverride: Int? = null,
         hostOverride: String? = null,
-        upstreamSocksAddr: java.net.InetSocketAddress? = null
+        upstreamSocksAddr: java.net.InetSocketAddress? = null,
+        /** Enforce the local proxy auth (false for chain intermediate layers on 127.0.0.1). */
+        enforceLocalAuth: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         connectedProfile = profile
 
         val proxyPort = portOverride ?: preferencesDataStore.proxyListenPort.first()
         val proxyHost = hostOverride ?: preferencesDataStore.proxyListenAddress.first()
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
+        val authOn = enforceLocalAuth && preferencesDataStore.proxyAuthEnabled.first()
+        val localAuthUser = if (authOn) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
+        val localAuthPass = if (authOn) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
 
         val result = DohBridge.start(
             dohUrl = profile.dohUrl,
@@ -922,17 +925,24 @@ class VpnRepositoryImpl @Inject constructor(
         snowflakePtPort: Int,
         torSocksPort: Int,
         bridgePort: Int,
-        upstreamSocksAddr: java.net.InetSocketAddress? = null
+        upstreamSocksAddr: java.net.InetSocketAddress? = null,
+        /** Listen host of the TorSocksBridge (chain intermediate layers: 127.0.0.1). */
+        bridgeHostOverride: String? = null,
+        /** Enforce the local proxy auth on the TorSocksBridge (only where apps/tun2socks connect). */
+        enforceLocalAuth: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         connectedProfile = profile
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
+        val proxyHost = bridgeHostOverride ?: preferencesDataStore.proxyListenAddress.first()
 
-        // Step 1: Start Snowflake PT + Tor (or other PT based on bridge lines)
+        // Step 1: Start Snowflake PT + Tor (or other PT based on bridge lines).
+        // Tor's own SOCKS port and the PT listener are internal: keep them on
+        // loopback even when the user proxy listens on 0.0.0.0, or Tor would be
+        // reachable from the LAN without the local proxy auth.
         val sfResult = SnowflakeBridge.startClient(
             context = context,
             snowflakePort = snowflakePtPort,
             torSocksPort = torSocksPort,
-            listenHost = proxyHost,
+            listenHost = "127.0.0.1",
             bridgeLines = profile.torBridgeLines,
             upstreamSocksAddr = upstreamSocksAddr
         )
@@ -945,8 +955,9 @@ class VpnRepositoryImpl @Inject constructor(
 
         // Step 2: Start TorSocksBridge
         // Tor SOCKS5 is always local — use 127.0.0.1 for upstream, proxyHost for listen
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
+        val authOn = enforceLocalAuth && preferencesDataStore.proxyAuthEnabled.first()
+        val localAuthUser = if (authOn) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
+        val localAuthPass = if (authOn) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
         val bridgeResult = TorSocksBridge.start(
             torSocksPort = torSocksPort,
             torHost = "127.0.0.1",

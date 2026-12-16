@@ -394,6 +394,12 @@ class SlipNetVpnService : VpnService() {
                 stopSelf()
                 return@launch
             }
+
+            portConfigError()?.let { err ->
+                connectionManager.onVpnError(err)
+                stopSelf()
+                return@launch
+            }
             if (profile.boundDeviceId.isNotEmpty() && profile.boundDeviceId != connectionManager.getDeviceId()) {
                 connectionManager.onVpnError("This profile is bound to a different device")
                 stopSelf()
@@ -588,7 +594,9 @@ class SlipNetVpnService : VpnService() {
                     TunnelType.VAYDNS -> connectVaydns(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.VAYDNS_SSH -> connectVaydnsSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.SOCKS5 -> connectSocks5(profile, dnsServer, remoteDns)
-                    TunnelType.VLESS -> connectVless(profile, dnsServer)
+                    // V2Ray-family cores relay the TUN's DNS to that IP through the server:
+                    // never hand them the DNS-tunnel resolver (global override / ISP).
+                    TunnelType.VLESS -> connectVless(profile, v2rayTunDns(remoteDns))
                     TunnelType.SOAR -> connectSoar(profile, dnsServer, remoteDns, globalResolverOverride)
                     TunnelType.SOAR_SSH -> connectSoarSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                 }
@@ -652,6 +660,12 @@ class SlipNetVpnService : VpnService() {
             val profiles = chain.profileIds.mapNotNull { connectionManager.getProfileById(it) }
             if (profiles.size != chain.profileIds.size) {
                 connectionManager.onVpnError("Some profiles in chain were deleted")
+                stopSelf()
+                return@launch
+            }
+
+            portConfigError()?.let { err ->
+                connectionManager.onVpnError(err)
                 stopSelf()
                 return@launch
             }
@@ -786,9 +800,12 @@ class SlipNetVpnService : VpnService() {
         val proxyPort = preferencesDataStore.proxyListenPort.first()
         val proxyHost = preferencesDataStore.proxyListenAddress.first()
         val chainSize = profiles.size
-        val dnsServer = resolveToIp(profiles.first().resolvers.firstOrNull()?.host)
         var remoteDns = preferencesDataStore.getEffectiveRemoteDns().first()
         var remoteDnsFallback = preferencesDataStore.getEffectiveRemoteDnsFallback().first()
+        // A V2Ray-family final layer relays the TUN's DNS through its server: use a
+        // public resolver there, not the first layer's DNS-tunnel resolver.
+        val dnsServer = if (profiles.last().tunnelType == TunnelType.VLESS) v2rayTunDns(remoteDns)
+            else resolveToIp(profiles.first().resolvers.firstOrNull()?.host)
 
         // Track started layers for cleanup on failure
         val startedLayers = mutableListOf<TunnelType>()
@@ -1177,6 +1194,11 @@ class SlipNetVpnService : VpnService() {
                 // Create a named SSH instance for this chain layer
                 val sshInstance = SshTunnelBridge.createInstance("chain-ssh-$layerIndex")
                 configureSshInstance(sshInstance)
+                // Only the final layer faces tun2socks/apps: it enforces the local proxy auth
+                // (intermediate layers on 127.0.0.1 are dialed by the next layer without it).
+                val sshAuth = if (isLast) localProxyAuth() else null
+                sshInstance.localAuthUsername = sshAuth?.first
+                sshInstance.localAuthPassword = sshAuth?.second
 
                 if (prevPort > 0) {
                     val resolvedPrevType = prevLayerType
@@ -1289,8 +1311,9 @@ class SlipNetVpnService : VpnService() {
                 }
             }
             TunnelType.SNOWFLAKE -> {
-                val ptPort = internalPortBase + 1
-                val torPort = internalPortBase
+                // Tor and its PT get free ports (not internalPortBase+0/+1, which can hit
+                // the HTTP proxy port or another configured port).
+                val (torPort, ptPort) = torInternalPorts(preferencesDataStore.proxyListenPort.first())
                 // If the previous layer provides SOCKS5 (e.g. a DoH layer),
                 // route Tor + lyrebird PTs through it so bridge/CDN contact
                 // rides that layer instead of going direct.
@@ -1317,7 +1340,12 @@ class SlipNetVpnService : VpnService() {
                         ))
                     }
                 }
-                vpnRepository.startSnowflakeProxy(profile, ptPort, torPort, layerPort, upstream)
+                // Intermediate Tor faces only the next layer on 127.0.0.1, which connects
+                // without the local proxy auth: enforce it on the final layer only.
+                vpnRepository.startSnowflakeProxy(
+                    profile, ptPort, torPort, layerPort, upstream,
+                    bridgeHostOverride = layerHost, enforceLocalAuth = isLast
+                )
             }
             TunnelType.DOH -> {
                 // DoH is final-only in chains. If the previous layer provides
@@ -1335,10 +1363,12 @@ class SlipNetVpnService : VpnService() {
                     profile = profile,
                     portOverride = layerPort,
                     hostOverride = layerHost,
-                    upstreamSocksAddr = upstream
+                    upstreamSocksAddr = upstream,
+                    enforceLocalAuth = isLast
                 )
             }
             TunnelType.SOCKS5 -> {
+                val chainLocalAuth = if (isLast) localProxyAuth() else null
                 val socksInstance = Socks5ProxyBridge.createInstance("chain-socks5-$layerIndex")
                 socksInstance.debugLogging = Socks5ProxyBridge.debugLogging
                 socksInstance.domainRouter = Socks5ProxyBridge.domainRouter
@@ -1346,6 +1376,20 @@ class SlipNetVpnService : VpnService() {
                 val dlKbpsChain = preferencesDataStore.downloadLimitKbps.first()
                 socksInstance.uploadLimiter = if (ulKbpsChain > 0) RateLimiter(ulKbpsChain.toLong() * 1024) else null
                 socksInstance.downloadLimiter = if (dlKbpsChain > 0) RateLimiter(dlKbpsChain.toLong() * 1024) else null
+                // Behind another layer: dial the remote SOCKS5 server through it (the app
+                // is excluded from the VPN, so a plain connect would skip that layer).
+                if (prevPort > 0 && prevLayerType != null &&
+                    app.slipnet.domain.model.ChainValidation.outputType(prevLayerType) ==
+                    app.slipnet.domain.model.LayerOutput.SOCKS5
+                ) {
+                    val passCreds = prevLayerType in setOf(
+                        TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS, TunnelType.SLIPSTREAM
+                    )
+                    socksInstance.upstreamProxy = java.net.InetSocketAddress(prevHost, prevPort)
+                    socksInstance.upstreamUsername = if (passCreds) prevProfile?.socksUsername else null
+                    socksInstance.upstreamPassword = if (passCreds) prevProfile?.socksPassword else null
+                    Log.i(TAG, "SOCKS5[$layerIndex]: dialing ${profile.domain}:${profile.socks5ServerPort} through SOCKS5 $prevHost:$prevPort")
+                }
                 withContext(Dispatchers.IO) {
                     socksInstance.start(
                         remoteHost = profile.domain,
@@ -1354,7 +1398,10 @@ class SlipNetVpnService : VpnService() {
                         remotePassword = profile.socksPassword,
                         listenPort = layerPort,
                         listenHost = layerHost,
-                        dnsHost = remoteDns
+                        dnsHost = remoteDns,
+                        // Final layer faces tun2socks/apps (maybe on 0.0.0.0): local proxy auth
+                        localAuthUsername = if (isLast) chainLocalAuth?.first else null,
+                        localAuthPassword = if (isLast) chainLocalAuth?.second else null
                     )
                 }
             }
@@ -3274,8 +3321,7 @@ class SlipNetVpnService : VpnService() {
 
         val proxyPort = preferencesDataStore.proxyListenPort.first()
         val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val torSocksPort = proxyPort + 1
-        val snowflakePtPort = proxyPort + 2
+        val (torSocksPort, snowflakePtPort) = torInternalPorts(proxyPort)
 
         if (isProxyOnly) {
             // Start proxy stack directly
@@ -3486,6 +3532,51 @@ class SlipNetVpnService : VpnService() {
      *   -> SniFragmentForwarder (proxyPort+1) -> CDN IP:443
      *     -> TLS (fragmented ClientHello) -> WebSocket -> VLESS -> CDN -> Server
      */
+    /**
+     * Port settings that would make two listeners collide (SOCKS5 port too close to
+     * 65535, or the HTTP proxy port inside the SOCKS5 port's internal block), or null.
+     */
+    private suspend fun portConfigError(): String? {
+        val socksPort = preferencesDataStore.proxyListenPort.first()
+        val httpPort = preferencesDataStore.httpProxyPort.first()
+        val httpOn = preferencesDataStore.httpProxyEnabled.first() ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && preferencesDataStore.appendHttpProxyToVpn.first())
+        return app.slipnet.domain.model.PortPlan.configError(socksPort, httpPort, httpOn)
+            ?.let { "$it. Change it in Settings → Proxy Settings." }
+    }
+
+    /**
+     * (torSocksPort, ptPort) for Tor/Snowflake: free loopback ports outside the
+     * SOCKS5 port's internal block and the HTTP proxy port.
+     */
+    private suspend fun torInternalPorts(proxyPort: Int): Pair<Int, Int> {
+        val avoid = app.slipnet.domain.model.PortPlan.avoidSet(proxyPort, preferencesDataStore.httpProxyPort.first())
+        return withContext(Dispatchers.IO) {
+            val tor = app.slipnet.domain.model.PortPlan.freePort(avoid)
+            val pt = app.slipnet.domain.model.PortPlan.freePort(avoid + tor)
+            tor to pt
+        }
+    }
+
+    /**
+     * TUN DNS for a V2Ray-family (Xray/sing-box/mihomo/Aether/nilvpn) connection.
+     * The core sends it through the server (Xray: DNS over TCP to 1.1.1.1), so
+     * it must be a public resolver reachable from the server, never a local/ISP
+     * one from the global resolver override. Uses the remote DNS setting when it
+     * is a public IP literal, else 1.1.1.1.
+     */
+    private fun v2rayTunDns(remoteDns: String): String {
+        val ip = remoteDns.trim()
+        val ok = try {
+            DomainRouter.isIpAddress(ip) && !ip.contains(':') && java.net.InetAddress.getByName(ip).let { a ->
+                !a.isLoopbackAddress && !a.isSiteLocalAddress && !a.isLinkLocalAddress && !a.isAnyLocalAddress &&
+                    !(a is java.net.Inet4Address && (a.address[0].toInt() and 0xff) == 100 &&
+                        (a.address[1].toInt() and 0xc0) == 64) // 100.64/10 CGNAT
+            }
+        } catch (_: Exception) { false }
+        return if (ok) ip else "1.1.1.1"
+    }
+
     /** Local proxy auth credentials when enabled and both fields are set, else null. */
     private suspend fun localProxyAuth(): Pair<String, String>? {
         if (!preferencesDataStore.proxyAuthEnabled.first()) return null
@@ -3603,8 +3694,7 @@ class SlipNetVpnService : VpnService() {
     private suspend fun connectSnowflakeSmart(profile: app.slipnet.domain.model.ServerProfile, dnsServer: String) {
         val proxyPort = preferencesDataStore.proxyListenPort.first()
         val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val torSocksPort = proxyPort + 1
-        val snowflakePtPort = proxyPort + 2
+        val (torSocksPort, snowflakePtPort) = torInternalPorts(proxyPort)
 
         data class SmartTransport(val label: String, val bridgeLines: String, val timeoutMs: Long)
         val transports = listOf(
@@ -5133,8 +5223,7 @@ class SlipNetVpnService : VpnService() {
                     val proxyResult = when (currentTunnelType) {
                         TunnelType.DOH -> vpnRepository.startDohProxy(profile)
                         TunnelType.SNOWFLAKE -> {
-                            val torSocksPort = proxyPort + 1
-                            val snowflakePtPort = proxyPort + 2
+                            val (torSocksPort, snowflakePtPort) = torInternalPorts(proxyPort)
                             vpnRepository.startSnowflakeProxy(profile, snowflakePtPort, torSocksPort, proxyPort)
                         }
                         // Same start as connectVless (incl. local proxy auth / Psiphon front bridge)
@@ -5513,6 +5602,17 @@ class SlipNetVpnService : VpnService() {
             builder.addRoute(dnsServer, 32)
         } else {
             builder.addRoute(VPN_ROUTE, 0)
+            // "Block IPv6" (default on): capture IPv6 in the TUN too, so it can't leave
+            // outside the tunnel on dual-stack networks; hev carries it to the proxy
+            // (fd00::1 is configured there) and it fails over to IPv4 if the server has none.
+            if (preferencesDataStore.blockIpv6.first()) {
+                try {
+                    builder.addAddress("fd00::1", 128)
+                    builder.addRoute("::", 0)
+                } catch (e: Exception) {
+                    Log.w(TAG, "IPv6 capture not available: ${e.message}")
+                }
+            }
         }
 
 
@@ -5560,11 +5660,19 @@ class SlipNetVpnService : VpnService() {
                 SplitTunnelingMode.ALLOW -> {
                     // Only selected apps use VPN. Self is automatically excluded
                     // (not in the allowed list) — which is what tunnel types need.
+                    var allowed = 0
                     for (pkg in splitApps) {
                         if (pkg == packageName) continue // don't route our own traffic through VPN
                         try {
                             builder.addAllowedApplication(pkg)
+                            allowed++
                         } catch (_: Exception) { }
+                    }
+                    // None of the selected apps is installed: an empty allow-list means
+                    // "every app", which would loop our own tunnel sockets into the TUN.
+                    if (allowed == 0 && needsSelfExclusion) {
+                        try { builder.addDisallowedApplication(packageName) } catch (_: Exception) { }
+                        Log.w(TAG, "Split tunneling: no selected app is installed; routing all apps except self")
                     }
                     Log.d(TAG, "Split tunneling: allow mode, ${splitApps.size} apps use VPN")
                 }

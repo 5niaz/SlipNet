@@ -1,5 +1,6 @@
 package app.slipnet.domain.model
 
+import app.slipnet.tunnel.v2ray.relaysUdp
 import app.slipnet.tunnel.v2ray.toV2rayNode
 import app.slipnet.tunnel.v2ray.udpOnlyTransport
 
@@ -77,9 +78,12 @@ object ChainValidation {
     /** What transport the tunnel type can consume from a previous layer. */
     fun canConsumeInput(type: TunnelType, input: LayerOutput): Boolean = when (type) {
         TunnelType.SSH -> true  // SSH can connect over raw TCP or SOCKS5
-        TunnelType.SOCKS5 -> true  // SOCKS5 outbound traffic is routed through VPN/previous layer
+        // Socks5ProxyInstance dials its remote server through the previous SOCKS5 layer
+        TunnelType.SOCKS5 -> input == LayerOutput.SOCKS5
         TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS -> input == LayerOutput.SOCKS5  // needs SOCKS5 for resolver bypass
-        TunnelType.NAIVE -> true  // NaiveProxy outbound is routed through VPN/previous layer
+        // NaiveProxy has no upstream option and the app is excluded from its own VPN,
+        // so behind another layer it would silently connect direct: first layer only.
+        TunnelType.NAIVE -> false
         // Soar sends its resolver queries as DNS over TCP through the previous layer's SOCKS5
         TunnelType.SOAR -> input == LayerOutput.SOCKS5
         TunnelType.SLIPSTREAM -> false  // Slipstream connects to its own server directly
@@ -127,9 +131,29 @@ object ChainValidation {
 
     /** UDP-only transport of a V2Ray profile (see V2rayNode.udpOnlyTransport), or null. */
     private fun udpOnlyTransportOf(profile: ServerProfile): String? = try {
-        profile.toV2rayNode().udpOnlyTransport()
+        if (profile.tunnelType == TunnelType.VLESS) profile.toV2rayNode().udpOnlyTransport() else null
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Whether [profile], as an intermediate layer, relays UDP (SOCKS5 UDP ASSOCIATE)
+     * for the next layer. Only the V2Ray-family cores do (not Psiphon); Tor, SSH,
+     * SOCKS5, DoH, Naive, Soar and the DNS tunnels carry TCP CONNECT only.
+     */
+    fun relaysUdp(profile: ServerProfile): Boolean = profile.tunnelType == TunnelType.VLESS && try {
+        profile.toV2rayNode().relaysUdp()
+    } catch (_: Exception) { true }
+
+    private fun isL2tp(profile: ServerProfile): Boolean = profile.tunnelType == TunnelType.VLESS && try {
+        profile.toV2rayNode().protocol == app.slipnet.tunnel.v2ray.V2rayNode.PROTOCOL_L2TP
+    } catch (_: Exception) { false }
+
+    /** Built-in Snowflake / Smart Connect: its broker contact ignores an upstream proxy. */
+    private fun isBuiltInSnowflake(profile: ServerProfile): Boolean {
+        if (profile.tunnelType != TunnelType.SNOWFLAKE) return false
+        val lines = profile.torBridgeLines.trim()
+        return lines.isBlank() || lines == "SNOWFLAKE_AMP" || lines == "SMART"
     }
 
     /**
@@ -167,18 +191,37 @@ object ChainValidation {
 
             // Check next layer can consume this output
             val next = profiles[i + 1]
-            if (!canConsumeInput(next.tunnelType, output)) {
-                return "${next.name} (${next.tunnelType.displayName}) cannot connect through ${p.name} (${p.tunnelType.displayName})"
+            when {
+                next.tunnelType == TunnelType.SLIPSTREAM || next.tunnelType == TunnelType.NAIVE ->
+                    return "${next.name}: ${next.tunnelType.displayName} connects to its server directly and " +
+                        "can't go through another layer. Put it first in the chain"
+                next.tunnelType in setOf(TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS) &&
+                    p.tunnelType == TunnelType.SSH ->
+                    return "${next.name}: ${next.tunnelType.displayName} can't send its DNS queries through " +
+                        "SSH (${p.name}), so that layer would be skipped. Put ${next.tunnelType.displayName} first"
+                // VayDNS has no upstream option; it would query its resolvers directly
+                next.tunnelType == TunnelType.VAYDNS ->
+                    return "${next.name}: VayDNS can't go through another layer. Put it first in the chain"
+                !canConsumeInput(next.tunnelType, output) ->
+                    return "${next.name} (${next.tunnelType.displayName}) cannot connect through ${p.name} (${p.tunnelType.displayName})"
             }
 
-            // A V2Ray node whose transport is UDP-only needs UDP ASSOCIATE from the
-            // previous layer; only another V2Ray (Xray-family) layer provides it.
-            if (next.tunnelType == TunnelType.VLESS && p.tunnelType != TunnelType.VLESS) {
-                val udp = udpOnlyTransportOf(next)
-                if (udp != null) {
-                    return "${next.name}: $udp needs UDP, but ${p.name} (${p.tunnelType.displayName}) " +
-                        "only carries TCP. Use a TCP transport (e.g. TCP/WS/gRPC/xhttp, MASQUE HTTP/2) or put it first in the chain"
-                }
+            if (isL2tp(next)) {
+                return "${next.name}: L2TP/IPsec needs direct UDP 500/4500 and must be the first layer. " +
+                    "Put it first, or use OpenVPN"
+            }
+            if (isBuiltInSnowflake(next)) {
+                return "${next.name}: built-in Snowflake/Smart Connect can't go through another layer " +
+                    "(its broker contact goes direct). Use an obfs4/meek_lite/webtunnel bridge line, or put it first"
+            }
+
+            // A node whose transport is UDP-only needs UDP ASSOCIATE from the previous
+            // layer; only a V2Ray-family layer (not Psiphon) provides it.
+            val udp = udpOnlyTransportOf(next)
+            if (udp != null && !relaysUdp(p)) {
+                return "${next.name}: $udp needs UDP, but ${p.name} (${p.tunnelType.displayName}) " +
+                    "only carries TCP. Use a TCP transport (e.g. TCP/WS/gRPC/xhttp, MASQUE HTTP/2, OpenVPN TCP) " +
+                    "or put it first in the chain"
             }
         }
 

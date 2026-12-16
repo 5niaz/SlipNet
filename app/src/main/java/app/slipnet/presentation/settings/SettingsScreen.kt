@@ -361,15 +361,23 @@ fun SettingsScreen(
 
                 SettingsDivider()
 
-                val portsConflict = proxyPort.toIntOrNull() == httpProxyPort.toIntOrNull() && proxyPort.isNotBlank()
+                // Central port rules (SOCKS5 port + the internal ports after it, HTTP port)
+                val socksPortError = proxyPort.toIntOrNull()?.let { app.slipnet.domain.model.PortPlan.socksPortError(it) }
+                    ?: if (proxyPort.isNotBlank() && proxyPort.toIntOrNull() == null) "Enter a number" else null
+                val httpPortError = if (!uiState.httpProxyEnabled) null else {
+                    val h = httpProxyPort.toIntOrNull()
+                    val s = proxyPort.toIntOrNull() ?: uiState.proxyListenPort
+                    if (h == null) (if (httpProxyPort.isNotBlank()) "Enter a number" else null)
+                    else app.slipnet.domain.model.PortPlan.httpPortError(s, h)
+                }
 
                 TextFieldSettingItem(
                     icon = Icons.Default.Numbers,
                     title = "Listen Port",
                     value = proxyPort,
                     placeholder = "10880",
-                    supportingText = if (portsConflict) "Must differ from HTTP proxy port" else "Local SOCKS5 proxy port",
-                    isError = portsConflict,
+                    supportingText = socksPortError ?: "Local SOCKS5 proxy port (uses the next ${app.slipnet.domain.model.PortPlan.RESERVED_SPAN - 1} ports internally)",
+                    isError = socksPortError != null,
                     keyboardType = KeyboardType.Number,
                     onValueChange = { text ->
                         proxyPort = text
@@ -445,8 +453,8 @@ fun SettingsScreen(
                         title = "HTTP Proxy Port",
                         value = httpProxyPort,
                         placeholder = "8080",
-                        supportingText = if (portsConflict) "Must differ from SOCKS5 listen port" else "Local HTTP proxy port",
-                        isError = portsConflict,
+                        supportingText = httpPortError ?: "Local HTTP proxy port",
+                        isError = httpPortError != null,
                         keyboardType = KeyboardType.Number,
                         onValueChange = { text ->
                             httpProxyPort = text

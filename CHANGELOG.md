@@ -5,6 +5,19 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-32 — second review: ports, chain compatibility, settings combos
+
+**فارسی**
+- پورت‌ها: پورت‌های داخلی Tor حالا آزاد و پویا انتخاب می‌شوند و فقط روی 127.0.0.1 گوش می‌دهند (قبلاً در حالت LAN بی‌رمز باز بودند). پورت HTTP نمی‌تواند روی پورت‌های رزرو شده (پورت پراکسی تا +5) بیفتد؛ پورت پراکسی باید 1024 تا 65530 باشد.
+- زنجیره: «X ← SOCKS5» قبلاً لایه X را دور می‌زد؛ درست شد. Tor یا DoH وسط زنجیره با احراز هویت روشن کار نمی‌کرد؛ درست شد. زنجیره‌ای که با SSH/SOCKS5 تمام شود حالا رمز پراکسی محلی را اعمال می‌کند.
+- جدول سازگاری کامل (841 جفت) در اعتبارسنجی زنجیره: L2TP، Snowflake داخلی، Naive، VayDNS فقط لایه اول؛ OpenVPN-UDP و پروتکل‌های فقط-UDP (حتی داخل Clash/sing-box) بعد از لایه‌های TCP رد می‌شوند، با پیام واضح.
+- DNS پروفایل‌های V2Ray/sing-box/Clash دیگر به DNS اپراتور نمی‌رود؛ sing-box پاسخ DNS را از طریق TCP و پراکسی می‌دهد.
+- Psiphon بعد از توقف Aether باقی نمی‌ماند.
+- «مسدود کردن IPv6» حالا واقعاً اعمال می‌شود (جلوگیری از نشت IPv6). Split tunneling با فهرست خالی دیگر حلقه نمی‌سازد.
+
+**English**
+- New domain/model/PortPlan.kt (reserved proxyPort..+5, HTTP port check in Settings and at connect), tunnel/ProcTree.kt (child-process kill for Aether/Psiphon). Tor SOCKS/PT ports free-allocated on 127.0.0.1. Socks5ProxyInstance.upstreamProxy for chained SOCKS5. enforceLocalAuth/bridgeHostOverride for Tor/DoH middle layers. ChainValidation matrix (841 pairs, tested). v2rayTunDns(); SingBoxConfig DNS hijack over TCP. IPv6 block via ::/0 route. Not device-tested; Android files first compiled in CI.
+
 ## v2.5.6-bridge-scanner-31 — full review: chains, auth, UDP, DNS, Tor
 
 **فارسی**

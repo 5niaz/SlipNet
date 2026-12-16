@@ -56,6 +56,14 @@ class Socks5ProxyInstance(val instanceId: String = "default") {
     private var dnsHost: String = "8.8.8.8"
     private var localAuthUsername: String? = null
     private var localAuthPassword: String? = null
+    /**
+     * Previous chain layer's local SOCKS5 (127.0.0.1, NO_AUTH or user/pass), or null.
+     * When set, the TCP connection to the remote SOCKS5 server is dialed through it,
+     * so a chain "X → SOCKS5" really rides layer X instead of going direct.
+     */
+    @Volatile var upstreamProxy: InetSocketAddress? = null
+    @Volatile var upstreamUsername: String? = null
+    @Volatile var upstreamPassword: String? = null
     private var serverSocket: ServerSocket? = null
     private var acceptorThread: Thread? = null
     private val running = AtomicBoolean(false)
@@ -509,8 +517,7 @@ class Socks5ProxyInstance(val instanceId: String = "default") {
     ) {
         val remoteSocket: Socket
         try {
-            remoteSocket = Socket()
-            remoteSocket.connect(InetSocketAddress(remoteHost, remotePort), TCP_CONNECT_TIMEOUT_MS)
+            remoteSocket = openRemote(TCP_CONNECT_TIMEOUT_MS)
             remoteSocket.tcpNoDelay = true
         } catch (e: Exception) {
             logd("CONNECT: failed to connect to remote SOCKS5 proxy: ${e.message}")
@@ -741,15 +748,80 @@ class Socks5ProxyInstance(val instanceId: String = "default") {
         openViaProxy(ip, port, timeout)
     }
 
+    /**
+     * TCP connection to the remote SOCKS5 server: direct, or through [upstreamProxy]
+     * (a SOCKS5 CONNECT to remoteHost:remotePort, hostname resolved by the upstream).
+     */
+    private fun openRemote(timeoutMs: Int): Socket {
+        val up = upstreamProxy
+        val s = Socket()
+        if (up == null) {
+            s.connect(InetSocketAddress(remoteHost, remotePort), timeoutMs)
+            return s
+        }
+        try {
+            s.connect(up, timeoutMs)
+            s.soTimeout = timeoutMs
+            val i = s.getInputStream(); val o = s.getOutputStream()
+            val u = upstreamUsername; val pw = upstreamPassword
+            val withAuth = !u.isNullOrEmpty()
+            o.write(if (withAuth) byteArrayOf(5, 2, 0, 2) else byteArrayOf(5, 1, 0)); o.flush()
+            val sel = ByteArray(2); upReadFully(i, sel)
+            if (sel[0].toInt() != 5) throw java.io.IOException("upstream: not SOCKS5")
+            when (sel[1].toInt() and 0xff) {
+                0x00 -> {}
+                0x02 -> {
+                    if (!withAuth) throw java.io.IOException("upstream wants auth")
+                    val ub = u!!.toByteArray(); val pb = (pw ?: "").toByteArray()
+                    o.write(byteArrayOf(1, ub.size.toByte()) + ub + byteArrayOf(pb.size.toByte()) + pb); o.flush()
+                    val ar = ByteArray(2); upReadFully(i, ar)
+                    if (ar[1].toInt() != 0) throw java.io.IOException("upstream auth failed")
+                }
+                else -> throw java.io.IOException("upstream: no acceptable auth method")
+            }
+            val hb = remoteHost.toByteArray()
+            o.write(byteArrayOf(5, 1, 0, 3, hb.size.toByte()) + hb +
+                byteArrayOf(((remotePort shr 8) and 0xff).toByte(), (remotePort and 0xff).toByte())); o.flush()
+            val head = ByteArray(4); upReadFully(i, head)
+            if (head[1].toInt() != 0) throw java.io.IOException("upstream CONNECT failed (code ${head[1]})")
+            val skip = when (head[3].toInt()) {
+                1 -> 4 + 2
+                4 -> 16 + 2
+                3 -> (i.read().also { if (it < 0) throw java.io.EOFException() }) + 2
+                else -> throw java.io.IOException("upstream: bad reply")
+            }
+            upReadFully(i, ByteArray(skip))
+            s.soTimeout = 0
+            return s
+        } catch (e: Exception) {
+            try { s.close() } catch (_: Exception) {}
+            throw e
+        }
+    }
+
+    private fun upReadFully(i: InputStream, b: ByteArray) {
+        var off = 0
+        while (off < b.size) {
+            val n = i.read(b, off, b.size - off)
+            if (n < 0) throw java.io.EOFException("upstream closed")
+            off += n
+        }
+    }
+
     /** DNS through the remote proxy: TCP/53 first, DoH on 443 when port 53 is blocked. */
     private fun forwardDnsTcp(payload: ByteArray): ByteArray? =
         dnsFallback.resolve(payload, dnsHost, 8000)
 
     /** Open a socket through the remote SOCKS5 proxy to [ip]:[port] (IPv4). */
     private fun openViaProxy(ip: ByteArray, port: Int, timeoutMs: Int): Socket? {
-        val socket = Socket()
+        val socket: Socket
         try {
-            socket.connect(InetSocketAddress(remoteHost, remotePort), timeoutMs)
+            socket = openRemote(timeoutMs)
+        } catch (e: Exception) {
+            logd("DNS: remote proxy unreachable: ${e.message}")
+            return null
+        }
+        try {
             socket.soTimeout = timeoutMs
             socket.tcpNoDelay = true
             val input = socket.getInputStream()

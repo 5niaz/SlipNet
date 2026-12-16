@@ -407,13 +407,18 @@ object SingBoxConfig {
             // behind another layer: resolve server names over TCP through it
             JSONObject().put("type", "tcp").put("tag", "resolver").put("server", "1.1.1.1").put("detour", UPSTREAM_TAG)
         else JSONObject().put("type", "udp").put("tag", "resolver").put("server", dnsServer)
+        // DNS from tun2socks (UDP/53 to the VPN's DNS IP) is answered by sing-box's own DNS
+        // over TCP through the selected outbound, so it works when the server has UDP off
+        // and never goes to a local/ISP resolver.
+        val tunnelDns = JSONObject().put("type", "tcp").put("tag", "tunnel-dns").put("server", "1.1.1.1").put("detour", final)
         val cfg = JSONObject()
             .put("log", JSONObject().put("level", logLevel).put("timestamp", false))
-            .put("dns", JSONObject().put("servers", JSONArray().put(dnsObj)))
+            .put("dns", JSONObject().put("servers", JSONArray().put(dnsObj).put(tunnelDns)).put("final", "tunnel-dns"))
             .put("inbounds", JSONArray().put(JSONObject().put("type", "mixed").put("tag", "in")
                 .put("listen", listenHost).put("listen_port", listenPort)))
             .put("outbounds", outbounds)
-            .put("route", JSONObject().put("final", final).put("default_domain_resolver", "resolver").put("auto_detect_interface", false))
+            .put("route", JSONObject().put("final", final).put("default_domain_resolver", "resolver").put("auto_detect_interface", false)
+                .put("rules", JSONArray().put(JSONObject().put("inbound", JSONArray().put("in")).put("port", 53).put("action", "hijack-dns"))))
         if (endpoints.length() > 0) cfg.put("endpoints", endpoints)
         if (controllerPort > 0) cfg.put("experimental", JSONObject().put("clash_api",
             JSONObject().put("external_controller", "127.0.0.1:$controllerPort").put("secret", secret)))

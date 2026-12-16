@@ -376,7 +376,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setProxyListenPort(port: Int) {
-        if (port == _uiState.value.httpProxyPort) return
+        if (app.slipnet.domain.model.PortPlan.socksPortError(port) != null) return
+        if (_uiState.value.httpProxyEnabled &&
+            app.slipnet.domain.model.PortPlan.httpPortError(port, _uiState.value.httpProxyPort) != null) return
         viewModelScope.launch {
             preferencesDataStore.setProxyListenPort(port)
         }
@@ -453,7 +455,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setHttpProxyPort(port: Int) {
-        if (port == _uiState.value.proxyListenPort) return
+        if (app.slipnet.domain.model.PortPlan.httpPortError(_uiState.value.proxyListenPort, port) != null) return
         viewModelScope.launch {
             preferencesDataStore.setHttpProxyPort(port)
         }
