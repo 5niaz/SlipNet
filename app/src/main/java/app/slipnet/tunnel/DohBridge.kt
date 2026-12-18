@@ -673,7 +673,7 @@ object DohBridge {
                 val dnsQuery = ByteArray(msgLen)
                 input.readFully(dnsQuery)
 
-                val response = if (DnsUtils.isAAAAQuery(dnsQuery)) {
+                val response = if (Ipv6Policy.blockAaaa(dnsQuery)) {
                     DnsUtils.buildAAAANoDataResponse(dnsQuery)
                 } else {
                     forwardDnsViaDoH(dnsQuery)
@@ -739,7 +739,7 @@ object DohBridge {
             }
 
             try {
-                val response = if (dest.second == 53 && DnsUtils.isAAAAQuery(payload)) {
+                val response = if (dest.second == 53 && Ipv6Policy.blockAaaa(payload)) {
                     DnsUtils.buildAAAANoDataResponse(payload)
                 } else {
                     forwardUdpPacket(dest.first, dest.second, payload)

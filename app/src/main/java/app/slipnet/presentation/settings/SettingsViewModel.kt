@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.slipnet.data.local.datastore.DarkMode
 import app.slipnet.data.local.datastore.DnsWorkerMode
+import app.slipnet.data.local.datastore.Ipv6Mode
 import app.slipnet.data.local.datastore.DomainRoutingMode
 import app.slipnet.data.local.datastore.PreferencesDataStore
 import app.slipnet.data.local.datastore.SplitTunnelingMode
@@ -39,7 +40,7 @@ data class SettingsUiState(
     val appendHttpProxyToVpn: Boolean = false,
     // Network Settings
     val disableQuic: Boolean = true,
-    val blockIpv6: Boolean = true,
+    val ipv6Mode: Ipv6Mode = Ipv6Mode.BLOCK,
     val vpnMtu: Int = 1280,
     // Bandwidth Limiting (0 = unlimited, KB/s)
     val uploadLimitKbps: Int = 0,
@@ -242,10 +243,10 @@ class SettingsViewModel @Inject constructor(
                 preferencesDataStore.downloadLimitKbps
             ) { up, down -> Pair(up, down) }
 
-            combine(withGeoFlow, remoteDnsFlow, globalResolverFlow, preferencesDataStore.dnsWorkerMode, preferencesDataStore.blockIpv6) { state, remoteDns, globalResolver, workerMode, blockIpv6 ->
+            combine(withGeoFlow, remoteDnsFlow, globalResolverFlow, preferencesDataStore.dnsWorkerMode, preferencesDataStore.ipv6Mode) { state, remoteDns, globalResolver, workerMode, ipv6Mode ->
                 state.copy(
                     dnsWorkerMode = workerMode,
-                    blockIpv6 = blockIpv6,
+                    ipv6Mode = ipv6Mode,
                     remoteDnsMode = remoteDns.first,
                     customRemoteDns = remoteDns.second,
                     customRemoteDnsFallback = remoteDns.third,
@@ -329,9 +330,9 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setBlockIpv6(enabled: Boolean) {
+    fun setIpv6Mode(mode: Ipv6Mode) {
         viewModelScope.launch {
-            preferencesDataStore.setBlockIpv6(enabled)
+            preferencesDataStore.setIpv6Mode(mode)
         }
     }
 

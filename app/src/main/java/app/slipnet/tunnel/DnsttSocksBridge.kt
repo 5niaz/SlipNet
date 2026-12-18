@@ -883,11 +883,12 @@ object DnsttSocksBridge {
                         return@Thread
                     }
 
-                    // Reject IPv6 CONNECT early — Dante typically lacks IPv6
-                    // connectivity, so forwarding these wastes tunnel streams and
-                    // generates suspicious burst patterns visible to DPI.
+                    // IPv6 "Block" mode: reject IPv6 CONNECT early — Dante typically
+                    // lacks IPv6 connectivity, so forwarding these wastes tunnel streams
+                    // and generates suspicious burst patterns visible to DPI.
                     // Reply 0x05 = "Connection refused" so apps fall back to IPv4.
-                    if (addrType == 0x04) {
+                    // "Through tunnel" mode forwards it to the server like IPv4.
+                    if (addrType == 0x04 && Ipv6Policy.rejectIpv6Connect()) {
                         try { Thread.sleep(2000) } catch (_: InterruptedException) {}
                         output.write(byteArrayOf(0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
                         output.flush()
@@ -1100,7 +1101,7 @@ object DnsttSocksBridge {
                     // Block AAAA queries locally — server lacks IPv6, and
                     // forwarding wastes tunnel bandwidth. Return NODATA so
                     // apps fall back to A records instantly.
-                    if (DnsUtils.isAAAAQuery(payload)) {
+                    if (Ipv6Policy.blockAaaa(payload)) {
                         DnsUtils.buildAAAANoDataResponse(payload)
                     } else {
                         // DNS: use persistent worker pool with multi-phase fallback

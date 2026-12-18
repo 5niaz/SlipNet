@@ -5,6 +5,17 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-33 — IPv6 setting
+
+**فارسی**
+- گزینه جدید «IPv6» در تنظیمات ← شبکه: «مسدود» (پیش‌فرض) یا «عبور از تونل».
+- مسدود: IPv6 واقعاً مسدود می‌شود و برنامه‌ها فوراً به IPv4 برمی‌گردند (بدون نشت و بدون انتظار).
+- عبور از تونل: ترافیک IPv6 و جواب‌های AAAA از پراکسی/تونل رد می‌شوند (Xray، mihomo، sing-box، SSH، Tor، DoH و ...). IPv4 همچنان اولویت دارد.
+- پورت جدیدی اضافه نشده؛ جدول سازگاری زنجیره (841 جفت) بدون خطا.
+
+**English**
+- Settings → Network → IPv6: Block (default) / Through tunnel (pref ipv6_mode). hev-socks5-tunnel answers IPv6 with ICMPv6 unreachable in Block mode (nativeSetRejectIpv6); tunnel/Ipv6Policy.kt shared by DNS answers and SSH/DNSTT/Slipstream/Naive/DoH bridges. IPv6 capture always on except DoH mode. Not device-tested.
+
 ## v2.5.6-bridge-scanner-32 — second review: ports, chain compatibility, settings combos
 
 **فارسی**

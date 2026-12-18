@@ -24,6 +24,8 @@ import app.slipnet.data.local.datastore.PreferencesDataStore
 import app.slipnet.data.local.datastore.SplitTunnelingMode
 import app.slipnet.data.local.datastore.SshCipher
 import app.slipnet.tunnel.DomainRouter
+import app.slipnet.tunnel.Ipv6Policy
+import app.slipnet.data.local.datastore.Ipv6Mode
 import app.slipnet.tunnel.GeoBypassCountry
 import app.slipnet.tunnel.GeoBypassData
 import app.slipnet.data.repository.VpnRepositoryImpl
@@ -75,6 +77,8 @@ class SlipNetVpnService : VpnService() {
 
         private const val VPN_MTU = 1280
         private const val VPN_ADDRESS = "10.255.255.1"
+        /** IPv6 (ULA) address of the TUN; must match the hev config ("fd00::1"). */
+        private const val VPN_ADDRESS_V6 = "fd00::1"
         private const val VPN_ROUTE = "0.0.0.0"
         private const val DEFAULT_DNS = "8.8.8.8"
         private const val WAKELOCK_TIMEOUT_MS = 10 * 60 * 1000L  // 10 minutes (Chinese OEM ROMs kill indefinite WakeLocks)
@@ -400,6 +404,7 @@ class SlipNetVpnService : VpnService() {
                 stopSelf()
                 return@launch
             }
+            applyIpv6Policy()
             if (profile.boundDeviceId.isNotEmpty() && profile.boundDeviceId != connectionManager.getDeviceId()) {
                 connectionManager.onVpnError("This profile is bound to a different device")
                 stopSelf()
@@ -669,6 +674,7 @@ class SlipNetVpnService : VpnService() {
                 stopSelf()
                 return@launch
             }
+            applyIpv6Policy()
 
             // Validate the chain
             val validationError = app.slipnet.domain.model.ChainValidation.validate(profiles)
@@ -5587,6 +5593,12 @@ class SlipNetVpnService : VpnService() {
         if (DomainRouter.isIpAddress(resolved)) resolved else DEFAULT_DNS
     }
 
+    /** Publish Settings → IPv6 to the tunnel layer (hev, DNS answers, SOCKS bridges). */
+    private suspend fun applyIpv6Policy() {
+        val mode = try { preferencesDataStore.ipv6Mode.first() } catch (_: Exception) { Ipv6Mode.BLOCK }
+        Ipv6Policy.allowIpv6 = mode == Ipv6Mode.TUNNEL
+    }
+
     private suspend fun establishVpnInterface(dnsServer: String): ParcelFileDescriptor? {
         val mtu = try { preferencesDataStore.vpnMtu.first() } catch (_: Exception) { VPN_MTU }
         val builder = Builder()
@@ -5602,16 +5614,19 @@ class SlipNetVpnService : VpnService() {
             builder.addRoute(dnsServer, 32)
         } else {
             builder.addRoute(VPN_ROUTE, 0)
-            // "Block IPv6" (default on): capture IPv6 in the TUN too, so it can't leave
-            // outside the tunnel on dual-stack networks; hev carries it to the proxy
-            // (fd00::1 is configured there) and it fails over to IPv4 if the server has none.
-            if (preferencesDataStore.blockIpv6.first()) {
-                try {
-                    builder.addAddress("fd00::1", 128)
-                    builder.addRoute("::", 0)
-                } catch (e: Exception) {
-                    Log.w(TAG, "IPv6 capture not available: ${e.message}")
-                }
+            // IPv6 is always captured in the TUN, so it can't leave outside the
+            // tunnel on dual-stack networks. What happens next is Settings → IPv6:
+            // Block = hev answers it with ICMPv6 unreachable (apps fall back to
+            // IPv4 at once) and AAAA lookups come back empty; Through tunnel =
+            // hev sends it to the proxy as SOCKS5 IPv6 requests. The address is a
+            // ULA, so for names with both A and AAAA the OS (RFC 6724) still
+            // prefers IPv4; IPv6 is used for IPv6-only hosts and literals.
+            applyIpv6Policy()
+            try {
+                builder.addAddress(VPN_ADDRESS_V6, 128)
+                builder.addRoute("::", 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "IPv6 capture not available: ${e.message}")
             }
         }
 

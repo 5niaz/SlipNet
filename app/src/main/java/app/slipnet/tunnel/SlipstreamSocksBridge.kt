@@ -761,7 +761,8 @@ object SlipstreamSocksBridge {
                     // lacks IPv6, and forwarding wastes tunnel bandwidth.
                     // Delay before replying so the app's TCP stack backs off
                     // instead of retrying immediately and burning data.
-                    if (addrType == 0x04) {
+                    // Only in IPv6 "Block" mode; "Through tunnel" forwards it.
+                    if (addrType == 0x04 && Ipv6Policy.rejectIpv6Connect()) {
                         try { Thread.sleep(2000) } catch (_: InterruptedException) {}
                         output.write(byteArrayOf(0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
                         output.flush()
@@ -1147,7 +1148,7 @@ object SlipstreamSocksBridge {
                     // Block AAAA queries locally — server lacks IPv6, and
                     // forwarding wastes tunnel bandwidth. Return NODATA so
                     // apps fall back to A records instantly.
-                    if (DnsUtils.isAAAAQuery(payload)) {
+                    if (Ipv6Policy.blockAaaa(payload)) {
                         DnsUtils.buildAAAANoDataResponse(payload)
                     } else {
                         // DNS: use persistent worker pool with multi-phase fallback

@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.slipnet.data.local.datastore.DarkMode
 import app.slipnet.data.local.datastore.DnsWorkerMode
+import app.slipnet.data.local.datastore.Ipv6Mode
 import app.slipnet.data.local.datastore.DomainRoutingMode
 import app.slipnet.data.local.datastore.SplitTunnelingMode
 import app.slipnet.data.local.datastore.SshCipher
@@ -162,6 +163,7 @@ fun SettingsScreen(
     var showMtuDialog by remember { mutableStateOf(false) }
     var showBandwidthLimitDialog by remember { mutableStateOf(false) }
     var showDnsWorkerDialog by remember { mutableStateOf(false) }
+    var showIpv6Dialog by remember { mutableStateOf(false) }
     var showResetSettingsDialog by remember { mutableStateOf(false) }
 
     // Proxy settings - local state for text fields to avoid cursor jumps from async DataStore round-trip
@@ -592,6 +594,15 @@ fun SettingsScreen(
                 SettingsDivider()
 
                 ClickableSettingItem(
+                    icon = Icons.Default.Public,
+                    title = "IPv6",
+                    description = "${uiState.ipv6Mode.displayName}: ${uiState.ipv6Mode.description}",
+                    onClick = { showIpv6Dialog = true }
+                )
+
+                SettingsDivider()
+
+                ClickableSettingItem(
                     icon = Icons.Default.SettingsEthernet,
                     title = "VPN MTU",
                     description = "VPN packet size: ${uiState.vpnMtu}. Lower values improve compatibility on mobile networks.",
@@ -1016,6 +1027,65 @@ fun SettingsScreen(
                 viewModel.setUploadLimitKbps(upKbps)
                 viewModel.setDownloadLimitKbps(downKbps)
                 showBandwidthLimitDialog = false
+            }
+        )
+    }
+
+    if (showIpv6Dialog) {
+        AlertDialog(
+            onDismissRequest = { showIpv6Dialog = false },
+            title = { Text("IPv6") },
+            text = {
+                Column {
+                    Text(
+                        text = "IPv6 traffic always stays inside the VPN. Choose whether it is blocked (apps use IPv4) or sent through the proxy. Applies on next connection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                    Ipv6Mode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    viewModel.setIpv6Mode(mode)
+                                    showIpv6Dialog = false
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = uiState.ipv6Mode == mode,
+                                onClick = {
+                                    viewModel.setIpv6Mode(mode)
+                                    showIpv6Dialog = false
+                                }
+                            )
+                            Column(modifier = Modifier.padding(start = 8.dp)) {
+                                Text(text = mode.displayName)
+                                Text(
+                                    text = mode.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (uiState.ipv6Mode == Ipv6Mode.TUNNEL) {
+                        Text(
+                            text = "If your server has no IPv6, IPv6-only sites won't open; sites with IPv4 keep working. DNS-tunnel and SSH servers often lack IPv6.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showIpv6Dialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

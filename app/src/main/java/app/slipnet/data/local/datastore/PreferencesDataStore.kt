@@ -48,7 +48,7 @@ class PreferencesDataStore @Inject constructor(
         val PROXY_AUTH_PASSWORD = stringPreferencesKey("proxy_auth_password")
         // Network Settings Keys
         val DISABLE_QUIC = booleanPreferencesKey("disable_quic")
-        val BLOCK_IPV6 = booleanPreferencesKey("block_ipv6")
+        val IPV6_MODE = stringPreferencesKey("ipv6_mode")
         val VPN_MTU = intPreferencesKey("vpn_mtu")
         // Network Optimization Keys
         val DNS_TIMEOUT = intPreferencesKey("dns_timeout")
@@ -309,13 +309,19 @@ class PreferencesDataStore @Inject constructor(
         }
     }
 
-    val blockIpv6: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[Keys.BLOCK_IPV6] ?: true
+    /**
+     * IPv6 handling inside the VPN. Both modes route ::/0 into the TUN so
+     * IPv6 never leaves outside the tunnel; they differ in what happens next
+     * (see [Ipv6Mode]). The old hidden "block_ipv6" switch is no longer read:
+     * it only ever controlled the capture, which is now always on.
+     */
+    val ipv6Mode: Flow<Ipv6Mode> = dataStore.data.map { prefs ->
+        Ipv6Mode.fromValue(prefs[Keys.IPV6_MODE] ?: Ipv6Mode.BLOCK.value)
     }
 
-    suspend fun setBlockIpv6(enabled: Boolean) {
+    suspend fun setIpv6Mode(mode: Ipv6Mode) {
         dataStore.edit { prefs ->
-            prefs[Keys.BLOCK_IPV6] = enabled
+            prefs[Keys.IPV6_MODE] = mode.value
         }
     }
 
@@ -1092,6 +1098,23 @@ enum class DomainRoutingMode(val value: String) {
         fun fromValue(value: String): DomainRoutingMode {
             return entries.find { it.value == value } ?: BYPASS
         }
+    }
+}
+
+/**
+ * What the VPN does with IPv6 traffic.
+ * - [BLOCK]: IPv6 is captured and refused at once (ICMPv6 unreachable, empty
+ *   AAAA answers), so apps use IPv4 and nothing leaks. Default.
+ * - [TUNNEL]: IPv6 is sent through the proxy (SOCKS5 IPv6 requests) and AAAA
+ *   answers are returned. Works when the server has IPv6; the OS still prefers
+ *   IPv4 for names that have both, because the VPN's IPv6 address is private (ULA).
+ */
+enum class Ipv6Mode(val value: String, val displayName: String, val description: String) {
+    BLOCK("block", "Block (default)", "IPv4 only. IPv6 is stopped inside the VPN, so it can't leak."),
+    TUNNEL("tunnel", "Through tunnel", "IPv6 goes through the proxy too. Needs a server with IPv6.");
+
+    companion object {
+        fun fromValue(value: String): Ipv6Mode = entries.find { it.value == value } ?: BLOCK
     }
 }
 

@@ -95,6 +95,17 @@ void hev_socks5_tunnel_set_reject_quic (int enabled);
 void hev_socks5_tunnel_set_reject_non_dns_udp (int enabled);
 
 /**
+ * hev_socks5_tunnel_set_reject_ipv6:
+ * @enabled: 1 to refuse every IPv6 packet from the TUN, 0 to tunnel it
+ *
+ * When enabled, IPv6 TCP/UDP/Echo packets are answered with ICMPv6
+ * Destination Unreachable (administratively prohibited) and never reach
+ * the SOCKS5 proxy; other IPv6 packets are dropped. Apps fail over to
+ * IPv4 at once. Default is disabled (0). Resets to 0 on fini.
+ */
+void hev_socks5_tunnel_set_reject_ipv6 (int enabled);
+
+/**
  * hev_socks5_tunnel_stats:
  * @tx_packets (out): transmitted packets
  * @tx_bytes (out): transmitted bytes

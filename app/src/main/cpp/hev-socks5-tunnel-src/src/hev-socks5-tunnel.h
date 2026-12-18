@@ -23,6 +23,7 @@ void hev_socks5_tunnel_stats (size_t *tx_packets, size_t *tx_bytes,
 
 void hev_socks5_tunnel_set_reject_quic (int enabled);
 void hev_socks5_tunnel_set_reject_non_dns_udp (int enabled);
+void hev_socks5_tunnel_set_reject_ipv6 (int enabled);
 
 void hev_socks5_tunnel_update_session (HevListNode *node);
 

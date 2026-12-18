@@ -80,13 +80,21 @@ object HevSocks5Tunnel {
         Log.i(TAG, "  SOCKS5: $socksAddress:$socksPort")
         Log.i(TAG, "  MTU: $mtu")
         Log.i(TAG, "  IPv4: $ipv4Address")
-        Log.i(TAG, "  IPv6: $ipv6Address")
+        Log.i(TAG, "  IPv6: $ipv6Address (${if (Ipv6Policy.allowIpv6) "through tunnel" else "blocked"})")
         Log.i(TAG, "========================================")
         Log.d(TAG, "Config:\n$config")
 
         return try {
             nativeSetRejectQuic(disableQuic)
             nativeSetRejectNonDnsUdp(rejectNonDnsUdp)
+            // IPv6 "Block" mode: hev answers IPv6 packets with ICMPv6 unreachable
+            // instead of sending them to the proxy. A stale native lib without the
+            // symbol just keeps tunnelling IPv6 (the -32 behaviour).
+            try {
+                nativeSetRejectIpv6(!Ipv6Policy.allowIpv6)
+            } catch (e: UnsatisfiedLinkError) {
+                Log.w(TAG, "nativeSetRejectIpv6 not available: ${e.message}")
+            }
             val fd = tunFd.fd
             val result = nativeStart(config, fd)
             if (result == 0) {
@@ -233,6 +241,7 @@ object HevSocks5Tunnel {
     private external fun nativeStop()
     private external fun nativeSetRejectQuic(enabled: Boolean)
     private external fun nativeSetRejectNonDnsUdp(enabled: Boolean)
+    private external fun nativeSetRejectIpv6(enabled: Boolean)
     private external fun nativeIsRunning(): Boolean
     private external fun nativeGetStats(): LongArray?
 }

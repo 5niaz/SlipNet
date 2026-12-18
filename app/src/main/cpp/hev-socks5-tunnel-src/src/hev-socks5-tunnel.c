@@ -42,6 +42,7 @@
 static int run;
 static int reject_quic = 1;
 static int reject_non_dns_udp = 0;
+static int reject_ipv6 = 0;
 static int tun_fd = -1;
 static int tun_fd_local;
 static int session_count;
@@ -411,6 +412,97 @@ send_icmp_port_unreachable (const uint8_t *orig, uint16_t orig_len,
     pbuf_free (p);
 }
 
+/*
+ * IPv6 "Block" mode: answer an IPv6 packet from the TUN with ICMPv6
+ * Destination Unreachable (code 1, administratively prohibited) so the
+ * app's connect() fails at once (Linux aborts a SYN_SENT socket on it)
+ * and it falls back to IPv4, instead of the packet reaching the proxy.
+ * Only TCP, UDP and Echo Request get a reply; anything else (NDP,
+ * ICMPv6 errors, extension headers, multicast) is silently dropped,
+ * as RFC 4443 2.4 requires for errors and multicast.
+ *
+ * Returns 1 when the packet was an IPv6 packet (and consumed), else 0.
+ */
+static int
+reject_ipv6_packet (const uint8_t *orig, uint16_t orig_len)
+{
+    uint16_t data_len, icmp_total, ip_total;
+    struct pbuf *p;
+    uint8_t *out, *icmp;
+    uint32_t sum;
+    uint16_t cksum;
+    uint8_t nh;
+    int i;
+
+    if (orig_len < 1 || (orig[0] >> 4) != 6)
+        return 0;
+
+    if (orig_len < 40)
+        return 1;
+
+    /* Never reply to a multicast destination (ff00::/8) */
+    if (orig[24] == 0xff)
+        return 1;
+
+    nh = orig[6];
+    if (!(nh == 6 || nh == 17 ||
+          (nh == 58 && orig_len > 40 && orig[40] == 128)))
+        return 1;
+
+    /* Invoking packet, cut so the reply fits the IPv6 minimum MTU */
+    data_len = orig_len;
+    if (data_len > 1280 - 48)
+        data_len = 1280 - 48;
+
+    icmp_total = 8 + data_len;
+    ip_total = 40 + icmp_total;
+
+    p = pbuf_alloc (PBUF_RAW, ip_total, PBUF_RAM);
+    if (!p)
+        return 1;
+
+    out = (uint8_t *)p->payload;
+    memset (out, 0, ip_total);
+
+    /* --- IPv6 header (40 bytes) --- */
+    out[0] = 0x60;
+    out[4] = (icmp_total >> 8) & 0xFF;     /* Payload length */
+    out[5] = icmp_total & 0xFF;
+    out[6] = 58;                           /* Next header: ICMPv6 */
+    out[7] = 64;                           /* Hop limit */
+    memcpy (out + 8, orig + 24, 16);       /* Src = original dst */
+    memcpy (out + 24, orig + 8, 16);       /* Dst = original src */
+
+    /* --- ICMPv6 header (8 bytes) --- */
+    icmp = out + 40;
+    icmp[0] = 1;                           /* Destination Unreachable */
+    icmp[1] = 1;                           /* Administratively prohibited */
+    memcpy (icmp + 8, orig, data_len);
+
+    /* Checksum over pseudo-header (src, dst, length, next header) + ICMPv6 */
+    sum = 0;
+    for (i = 8; i < 40; i += 2)
+        sum += ((uint32_t)out[i] << 8) | out[i + 1];
+    sum += icmp_total;
+    sum += 58;
+    for (i = 0; i < icmp_total; i += 2) {
+        if (i + 1 < icmp_total)
+            sum += ((uint32_t)icmp[i] << 8) | icmp[i + 1];
+        else
+            sum += (uint32_t)icmp[i] << 8;
+    }
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    cksum = ~sum & 0xFFFF;
+    icmp[2] = (cksum >> 8) & 0xFF;
+    icmp[3] = cksum & 0xFF;
+
+    netif_output_handler (&netif, p);
+    pbuf_free (p);
+
+    return 1;
+}
+
 static void
 lwip_io_task_entry (void *data)
 {
@@ -447,6 +539,16 @@ lwip_io_task_entry (void *data)
                 pbuf_free (buf);
                 continue;
             }
+        }
+
+        /* IPv6 "Block" mode: refuse IPv6 here so it never reaches the
+         * proxy (and never leaves outside the tunnel, since the VPN
+         * routes ::/0 into the TUN). */
+        if (reject_ipv6 && buf->len >= 1 &&
+            (((const uint8_t *)buf->payload)[0] >> 4) == 6) {
+            reject_ipv6_packet ((const uint8_t *)buf->payload, buf->len);
+            pbuf_free (buf);
+            continue;
         }
 
         hev_task_mutex_lock (&mutex);
@@ -803,6 +905,7 @@ hev_socks5_tunnel_fini (void)
     stat_rx_bytes = 0;
     reject_quic = 1;
     reject_non_dns_udp = 0;
+    reject_ipv6 = 0;
 }
 
 int
@@ -855,6 +958,12 @@ void
 hev_socks5_tunnel_set_reject_non_dns_udp (int enabled)
 {
     reject_non_dns_udp = enabled;
+}
+
+void
+hev_socks5_tunnel_set_reject_ipv6 (int enabled)
+{
+    reject_ipv6 = enabled;
 }
 
 void

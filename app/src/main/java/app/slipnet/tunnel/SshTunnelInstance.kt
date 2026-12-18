@@ -1093,7 +1093,8 @@ class SshTunnelInstance(val instanceId: String = "default") {
                     // Reject IPv6 CONNECT — remote server typically lacks IPv6.
                     // Delay before replying so the app's TCP stack backs off
                     // instead of retrying immediately and burning data.
-                    if (addrType == 0x04) {
+                    // Only in IPv6 "Block" mode; "Through tunnel" forwards it.
+                    if (addrType == 0x04 && Ipv6Policy.rejectIpv6Connect()) {
                         try { Thread.sleep(2000) } catch (_: InterruptedException) {}
                         output.write(byteArrayOf(0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
                         output.flush()
@@ -1366,7 +1367,7 @@ class SshTunnelInstance(val instanceId: String = "default") {
             // Forward the packet (block AAAA to avoid IPv6 failures)
             try {
                 // AAAA queries are answered locally (NoData) and never cross the tunnel
-                val answeredLocally = dest.second == 53 && DnsUtils.isAAAAQuery(payload)
+                val answeredLocally = dest.second == 53 && Ipv6Policy.blockAaaa(payload)
                 val response = if (answeredLocally) {
                     DnsUtils.buildAAAANoDataResponse(payload)
                 } else {

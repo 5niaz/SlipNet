@@ -807,7 +807,7 @@ object NaiveSocksBridge {
 
             try {
                 // AAAA queries are answered locally (NoData) and never cross the tunnel
-                val answeredLocally = dest.second == 53 && DnsUtils.isAAAAQuery(payload)
+                val answeredLocally = dest.second == 53 && Ipv6Policy.blockAaaa(payload)
                 val response = if (dest.second == 53) {
                     if (answeredLocally) {
                         DnsUtils.buildAAAANoDataResponse(payload)
