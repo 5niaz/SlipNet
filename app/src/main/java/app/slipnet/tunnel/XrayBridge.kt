@@ -83,7 +83,9 @@ open class XrayCore(private val instanceName: String) {
         listenHost: String = "127.0.0.1",
         upstream: XrayConfigBuilder.Upstream? = null,
         /** Local proxy auth for the SOCKS inbound (Xray core only; see [localAuth]). */
-        auth: Pair<String, String>? = null
+        auth: Pair<String, String>? = null,
+        /** Settings → Routing & DNS for this core (final layer only), or null for the built-in behaviour. */
+        routing: app.slipnet.domain.model.RoutingOptions? = null
     ): Result<Unit> {
         stop()
         localAuth = null
@@ -97,8 +99,8 @@ open class XrayCore(private val instanceName: String) {
         }
         node.validate()?.let { return Result.failure(IllegalArgumentException(it)) }
         if (node.isAether) return startAether(context, node, listenPort, listenHost, upstream)
-        if (node.isClash) return startClash(context, node, listenPort, listenHost, upstream)
-        if (node.isSingBox) return startSingBox(context, node, listenPort, listenHost, upstream)
+        if (node.isClash) return startClash(context, node, listenPort, listenHost, upstream, routing)
+        if (node.isSingBox) return startSingBox(context, node, listenPort, listenHost, upstream, routing)
         if (node.isGoVpn) return startGoVpn(context, node, listenPort, listenHost, upstream)
         localAuth = auth?.takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
         if (!waitForPortAvailable(listenPort)) {
@@ -145,7 +147,10 @@ open class XrayCore(private val instanceName: String) {
                 logLevel = if (debugLogging) "info" else "warning",
                 forwardPort = findFreePort(),
                 upstream = upstream,
-                auth = localAuth
+                auth = localAuth,
+                routing = routing,
+                geoCodes = if (routing != null && routing.hasRules) geoCodes(workDir) else null,
+                warn = { Log.w(TAG, it) }
             )
             val cfgFile = File(workDir, if (instanceName == "default") "config.json" else "config-$instanceName.json")
             cfgFile.writeText(config)
@@ -203,12 +208,13 @@ open class XrayCore(private val instanceName: String) {
 
     private fun startSingBox(
         context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
-        upstream: XrayConfigBuilder.Upstream?
+        upstream: XrayConfigBuilder.Upstream?, routing: app.slipnet.domain.model.RoutingOptions? = null
     ): Result<Unit> {
         if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
         val inst = app.slipnet.tunnel.singbox.SingBox.Instance(instanceName)
         singbox = inst
-        val r = inst.start(context, node, listenHost, listenPort, upstream) { line ->
+        val iran = if (routing != null && routing.hasRules) iranLists(context) else null
+        val r = inst.start(context, node, listenHost, listenPort, upstream, routing = routing, iran = iran) { line ->
             if (debugLogging) Log.d(TAG, line)
             recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
         }
@@ -240,12 +246,14 @@ open class XrayCore(private val instanceName: String) {
 
     private fun startClash(
         context: Context, node: V2rayNode, listenPort: Int, listenHost: String,
-        upstream: XrayConfigBuilder.Upstream?
+        upstream: XrayConfigBuilder.Upstream?, routing: app.slipnet.domain.model.RoutingOptions? = null
     ): Result<Unit> {
         if (!waitForPortAvailable(listenPort)) return Result.failure(RuntimeException("Port $listenPort is in use"))
         val inst = app.slipnet.tunnel.clash.Clash.Instance(instanceName)
         clash = inst
-        val r = inst.start(context, node, listenHost, listenPort, upstream) { line ->
+        // mihomo reads geosite/geoip rules from GeoSite.dat / GeoIP.dat (same files as Xray)
+        val geoDir = if (routing != null && routing.hasRules) File(context.filesDir, "xray").apply { mkdirs(); copyGeoAssets(context, this) } else null
+        val r = inst.start(context, node, listenHost, listenPort, upstream, routing = routing, geoDir = geoDir) { line ->
             if (debugLogging) Log.d(TAG, line)
             recentLog.add(line); if (recentLog.size > 50) recentLog.removeAt(0)
         }
@@ -417,11 +425,25 @@ open class XrayCore(private val instanceName: String) {
         null
     }
 
+    /** (geoip codes, geosite codes) in [dir]'s geo files; empty sets when a file is missing (then nothing is filtered). */
+    private fun geoCodes(dir: File): Pair<Set<String>, Set<String>> =
+        GeoCodeCache.get(File(dir, "geoip.dat")) to GeoCodeCache.get(File(dir, "geosite.dat"))
+
+    /** Bundled Iran lists (assets/geo/ir.domains, ir.cidr) for sing-box, which has no geo database. */
+    private fun iranLists(context: Context): Pair<List<String>, List<String>>? = try {
+        fun read(n: String) = context.assets.open("geo/$n").bufferedReader().readLines()
+            .map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        read("ir.domains").map { it.trimStart('.') }.filter { it.isNotEmpty() }.distinct() to
+            read("ir.cidr").mapNotNull { app.slipnet.domain.model.RouteRules.cidr(it) }
+    } catch (_: Exception) { null }
+
     private fun copyGeoAssets(context: Context, dir: File) {
+        // Re-copy after an app update so newer geo files replace the old ones.
+        val installed = try { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime } catch (_: Exception) { 0L }
         for (name in listOf("geoip.dat", "geosite.dat")) {
             try {
                 val target = File(dir, name)
-                if (target.exists() && target.length() > 0) continue
+                if (target.exists() && target.length() > 0 && target.lastModified() >= installed) continue
                 context.assets.open("xray/$name").use { input ->
                     val tmp = File(dir, "$name.tmp")
                     tmp.outputStream().use { input.copyTo(it) }
@@ -452,5 +474,18 @@ open class XrayCore(private val instanceName: String) {
         ServerSocket(port).use { false }
     } catch (_: Exception) {
         true
+    }
+}
+
+/** Codes in a geo .dat file, cached by size and mtime (reading geosite.dat takes ~100 ms). */
+internal object GeoCodeCache {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, Long, Set<String>>>()
+    fun get(f: File): Set<String> {
+        if (!f.exists()) return emptySet()
+        val c = cache[f.absolutePath]
+        if (c != null && c.first == f.length() && c.second == f.lastModified()) return c.third
+        val codes = app.slipnet.domain.model.GeoCodes.read(f)
+        cache[f.absolutePath] = Triple(f.length(), f.lastModified(), codes)
+        return codes
     }
 }

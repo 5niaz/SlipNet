@@ -233,7 +233,12 @@ object ClashConfig {
         logLevel: String = "warning",
         auth: Pair<String, String>? = null,
         /** Extra local listeners pinned to one proxy each: name -> port. */
-        pinned: Map<String, Int> = emptyMap()
+        pinned: Map<String, Int> = emptyMap(),
+        /** Settings → Routing & DNS (null = MATCH,PROXY only, as before). */
+        routing: app.slipnet.domain.model.RoutingOptions? = null,
+        /** geoip/geosite codes in GeoIP.dat/GeoSite.dat next to the config; null = files absent (geo rules skipped). */
+        geoCodes: Pair<Set<String>, Set<String>>? = null,
+        warn: (String) -> Unit = {}
     ): String {
         val root = JSONObject()
         root.put("mixed-port", listenPort)
@@ -297,7 +302,15 @@ object ClashConfig {
         for (name in pinned.keys) groups.put(JSONObject().put("name", "pin-${gi++}").put("type", "select")
             .put("use", JSONArray(listOf("sub"))).put("filter", "^" + escapeRegex(name) + "$"))
         root.put("proxy-groups", groups)
-        root.put("rules", JSONArray(listOf("MATCH,PROXY")))
+        val rules = if (routing != null) routingRules(routing, geoCodes, warn) else emptyList()
+        if (routing != null && routing.hasRules && rules.isNotEmpty()) {
+            if (rules.any { it.startsWith("GEOIP,") || it.startsWith("GEOSITE,") }) root.put("geodata-mode", true)
+            if (routing.effectiveSniffing) root.put("sniffer", JSONObject().put("enable", true).put("sniff", JSONObject()
+                .put("HTTP", JSONObject().put("ports", JSONArray(listOf(80, "8080-8880"))).put("override-destination", false))
+                .put("TLS", JSONObject().put("ports", JSONArray(listOf(443, 8443))))
+                .put("QUIC", JSONObject().put("ports", JSONArray(listOf(443, 8443))))))
+        }
+        root.put("rules", JSONArray(rules + "MATCH,PROXY"))
         if (pinned.isNotEmpty()) {
             val ls = JSONArray()
             var i = 0
@@ -306,6 +319,55 @@ object ClashConfig {
             root.put("listeners", ls)
         }
         return root.toString(2)
+    }
+
+    /**
+     * mihomo rules for Settings → Routing & DNS, in the same order as Xray:
+     * custom block, custom proxy, custom direct, block ads, predefined direct.
+     * geosite:/geoip: need the geo files ([geoCodes] non-null); otherwise those
+     * rules are skipped. IP rules use no-resolve unless the domain strategy asks
+     * to resolve (IPIfNonMatch / IPOnDemand).
+     */
+    fun routingRules(
+        r: app.slipnet.domain.model.RoutingOptions, geoCodes: Pair<Set<String>, Set<String>>?, warn: (String) -> Unit
+    ): List<String> {
+        val nr = if (r.domainStrategy == "AsIs") ",no-resolve" else ""
+        val out = mutableListOf<String>()
+        fun conv(rule: app.slipnet.domain.model.RouteRule, target: String): String? {
+            fun geo(known: Set<String>?, what: String): Boolean {
+                if (known == null) { warn("Rule \"$rule\" skipped: geo files not available for Clash"); return false }
+                if (known.isNotEmpty() && rule.value !in known) { warn("Rule \"$rule\" skipped: not in the bundled $what"); return false }
+                return true
+            }
+            return when (rule.type) {
+                app.slipnet.domain.model.RouteRule.Type.DOMAIN -> "DOMAIN-SUFFIX,${rule.value},$target"
+                app.slipnet.domain.model.RouteRule.Type.FULL -> "DOMAIN,${rule.value},$target"
+                app.slipnet.domain.model.RouteRule.Type.KEYWORD -> "DOMAIN-KEYWORD,${rule.value},$target"
+                app.slipnet.domain.model.RouteRule.Type.REGEXP -> if (rule.value.contains(',')) { warn("Rule \"$rule\" skipped: Clash rules cannot hold a comma"); null }
+                    else "DOMAIN-REGEX,${rule.value},$target"
+                app.slipnet.domain.model.RouteRule.Type.GEOSITE -> if (geo(geoCodes?.second, "geosite.dat")) "GEOSITE,${rule.value},$target" else null
+                app.slipnet.domain.model.RouteRule.Type.GEOIP -> if (geo(geoCodes?.first, "geoip.dat")) "GEOIP,${rule.value},$target$nr" else null
+                app.slipnet.domain.model.RouteRule.Type.CIDR -> (if (rule.value.contains(':')) "IP-CIDR6" else "IP-CIDR") + ",${rule.value},$target$nr"
+            }
+        }
+        fun add(lines: List<String>, target: String) {
+            val (good, bad) = app.slipnet.domain.model.RouteRules.parseAll(lines)
+            bad.forEach { warn("Rule skipped: $it") }
+            good.mapNotNullTo(out) { conv(it, target) }
+        }
+        fun pre(type: app.slipnet.domain.model.RouteRule.Type, v: String, target: String) =
+            conv(app.slipnet.domain.model.RouteRule(type, v), target)?.let { out += it }
+        add(r.customBlock, "REJECT")
+        add(r.customProxy, "PROXY")
+        add(r.customDirect, "DIRECT")
+        if (r.blockAds) pre(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "category-ads-all", "REJECT")
+        if (r.bypassLan) app.slipnet.domain.model.RoutingOptions.PRIVATE_CIDRS.forEach { pre(app.slipnet.domain.model.RouteRule.Type.CIDR, it, "DIRECT") }
+        if (r.bypassIran) {
+            pre(app.slipnet.domain.model.RouteRule.Type.DOMAIN, "ir", "DIRECT")
+            pre(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "category-ir", "DIRECT")
+            pre(app.slipnet.domain.model.RouteRule.Type.GEOIP, "ir", "DIRECT")
+        }
+        return out.distinct()
     }
 
     /** A config that only loads the provider (for listing / testing proxies). */

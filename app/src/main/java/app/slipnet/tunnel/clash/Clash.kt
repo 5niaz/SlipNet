@@ -91,7 +91,9 @@ object Clash {
         fun start(
             context: Context, node: V2rayNode, listenHost: String, listenPort: Int,
             upstream: XrayConfigBuilder.Upstream?, inspect: Boolean = false,
-            contentOverride: String? = null, pinned: Map<String, Int> = emptyMap(), onLine: (String) -> Unit = {}
+            contentOverride: String? = null, pinned: Map<String, Int> = emptyMap(),
+            routing: app.slipnet.domain.model.RoutingOptions? = null, geoDir: File? = null,
+            onLine: (String) -> Unit = {}
         ): Result<Unit> {
             stop()
             if (!isAvailable(context)) return Result.failure(RuntimeException("Clash core is not in this build for this CPU"))
@@ -103,7 +105,7 @@ object Clash {
             // ("proxy 3 error: ..."): drop that proxy and start again.
             var last: Result<Unit> = Result.failure(RuntimeException("core did not start"))
             repeat(40) {
-                last = startWith(context, node, o, content, listenHost, listenPort, upstream, inspect, pinned, onLine)
+                last = startWith(context, node, o, content, listenHost, listenPort, upstream, inspect, pinned, onLine, routing, geoDir)
                 if (last.isSuccess) return last
                 val m = log.firstNotNullOfOrNull { BAD_PROXY.find(it) } ?: return last
                 val idx = m.groupValues[1].toInt()
@@ -116,12 +118,30 @@ object Clash {
             return last
         }
 
+        /**
+         * Puts the Xray geo files in mihomo's home as GeoIP.dat / GeoSite.dat
+         * (copied only when they changed) and returns their codes, or null when
+         * they are not available (geo rules are then skipped, never downloaded).
+         */
+        private fun linkGeo(dir: File, geoDir: File?): Pair<Set<String>, Set<String>>? {
+            if (geoDir == null) return null
+            return try {
+                for ((src, dst) in listOf("geoip.dat" to "GeoIP.dat", "geosite.dat" to "GeoSite.dat")) {
+                    val s = File(geoDir, src); val d = File(dir, dst)
+                    if (!s.exists() || s.length() == 0L) return null
+                    if (!d.exists() || d.length() != s.length() || d.lastModified() < s.lastModified()) s.copyTo(d, overwrite = true)
+                }
+                app.slipnet.tunnel.GeoCodeCache.get(File(geoDir, "geoip.dat")) to app.slipnet.tunnel.GeoCodeCache.get(File(geoDir, "geosite.dat"))
+            } catch (e: Exception) { Log.w(TAG, "geo files for Clash: ${e.message}"); null }
+        }
+
         /** Proxies left out because mihomo rejected them, with the reason. */
         val skipped = CopyOnWriteArrayList<String>()
 
         private fun startWith(
             context: Context, node: V2rayNode, o: ClashConfig.Options, content: String, listenHost: String, listenPort: Int,
-            upstream: XrayConfigBuilder.Upstream?, inspect: Boolean, pinned: Map<String, Int>, onLine: (String) -> Unit
+            upstream: XrayConfigBuilder.Upstream?, inspect: Boolean, pinned: Map<String, Int>, onLine: (String) -> Unit,
+            routing: app.slipnet.domain.model.RoutingOptions? = null, geoDir: File? = null
         ): Result<Unit> {
             log.clear(); lastError = null
             val dir = workDir(context, name)
@@ -132,7 +152,8 @@ object Clash {
             val up = upstream?.let { ClashConfig.Upstream(it.host, it.port, it.username, it.password) }
             val dns = systemDns(context)
             val cfg = if (inspect) ClashConfig.buildInspect(o, provider.absolutePath, listenPort, controllerPort, secret, up, dns, pinned)
-            else ClashConfig.buildRuntime(o, provider.absolutePath, listenHost, listenPort, controllerPort, secret, up, dns)
+            else ClashConfig.buildRuntime(o, provider.absolutePath, listenHost, listenPort, controllerPort, secret, up, dns,
+                routing = routing, geoCodes = linkGeo(dir, geoDir), warn = { Log.w(TAG, it) })
             val cfgFile = File(dir, "config.yaml")
             cfgFile.writeText(ClashConfig.yamlSafe(cfg))
             val pb = ProcessBuilder(binaryPath(context), "-d", dir.absolutePath, "-f", cfgFile.absolutePath)

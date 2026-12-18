@@ -554,13 +554,13 @@ fun SettingsScreen(
                 // Remote DNS server (always shown — system-level fallback)
                 ClickableSettingItem(
                     icon = Icons.Default.Dns,
-                    title = "Remote DNS server",
+                    title = "Remote DNS server (VPN DNS)",
                     description = if (uiState.remoteDnsMode == "custom") {
                         val primary = uiState.customRemoteDns.ifBlank { "8.8.8.8" }
                         val fallback = uiState.customRemoteDnsFallback.ifBlank { "1.1.1.1" }
-                        "Custom ($primary, $fallback)"
+                        "Custom ($primary, $fallback). Also used by the V2Ray/sing-box DNS module (public IPs only)."
                     } else {
-                        "Default (8.8.8.8, 1.1.1.1)"
+                        "Default (8.8.8.8, 1.1.1.1; V2Ray cores use 1.1.1.1, 8.8.8.8)"
                     },
                     onClick = { showRemoteDnsDialog = true }
                 )
@@ -644,13 +644,13 @@ fun SettingsScreen(
 
             // Split Tunneling Settings
             SettingsSection(
-                title = "Split Tunneling",
-                subtitle = "Changes apply on next connection"
+                title = "Per-app proxy (split tunneling)",
+                subtitle = "All profiles · changes apply on next connection"
             ) {
                 SwitchSettingItem(
                     icon = Icons.Default.CallSplit,
                     title = "Enable split tunneling",
-                    description = "Choose which apps use the VPN",
+                    description = "Choose which apps use the tunnel",
                     checked = uiState.splitTunnelingEnabled,
                     onCheckedChange = { viewModel.setSplitTunnelingEnabled(it) }
                 )
@@ -679,10 +679,13 @@ fun SettingsScreen(
                 }
             }
 
+            // Routing & DNS for the V2Ray-family cores
+            CoreRoutingSection(viewModel, uiState)
+
             // Domain Routing Settings
             SettingsSection(
                 title = "Domain Routing",
-                subtitle = "Changes apply on next connection"
+                subtitle = "SSH, DNS tunnels, Tor, DoH, SOCKS5, Naive profiles · for V2Ray/sing-box/Clash use Routing & DNS above"
             ) {
                 SwitchSettingItem(
                     icon = Icons.Default.Language,
@@ -719,7 +722,7 @@ fun SettingsScreen(
             // Geo-Bypass Settings
             SettingsSection(
                 title = "Geo-Bypass",
-                subtitle = "Changes apply on next connection"
+                subtitle = "SSH, DNS tunnels, Tor, DoH, SOCKS5, Naive profiles · for V2Ray/sing-box/Clash use Routing & DNS above"
             ) {
                 SwitchSettingItem(
                     icon = Icons.Default.Public,
@@ -1072,7 +1075,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (uiState.ipv6Mode == Ipv6Mode.TUNNEL) {
+                    if (uiState.ipv6Mode != Ipv6Mode.BLOCK) {
                         Text(
                             text = "If your server has no IPv6, IPv6-only sites won't open; sites with IPv4 keep working. DNS-tunnel and SSH servers often lack IPv6.",
                             style = MaterialTheme.typography.bodySmall,
@@ -2130,7 +2133,7 @@ private fun StepperSettingItem(
 private fun getAddressOptions(): List<Pair<String, String>> {
     return listOf(
         "Localhost" to "127.0.0.1",
-        "All interfaces" to "0.0.0.0"
+        "All interfaces — allow LAN" to "0.0.0.0"
     )
 }
 
@@ -2368,7 +2371,7 @@ private fun AddressSettingItem(
 
     // Find the label for the current value, if it matches a known option
     val displayText = options.find { it.second == value }?.let { (label, ip) ->
-        if (label == "All interfaces" || label == "Localhost") "$label ($ip)" else "$label: $ip"
+        if (label.startsWith("All interfaces") || label == "Localhost") "$label ($ip)" else "$label: $ip"
     } ?: value
 
     Column(
@@ -2387,7 +2390,7 @@ private fun AddressSettingItem(
                 modifier = Modifier.size(24.dp)
             )
             Text(
-                text = "Listen Address",
+                text = "Listen Address (allow connections from the LAN)",
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(start = 16.dp)
             )
@@ -3058,6 +3061,214 @@ private fun BackupRestoreSection() {
             onDismissRequest = { message = null },
             text = { Text(msg) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } }
+        )
+    }
+}
+
+
+/**
+ * Settings → Routing & DNS (V2Ray / sing-box / Clash cores): sniffing, fake
+ * DNS, local DNS port, domain strategy, predefined and custom rules. Applied
+ * by the core facing the apps (single profile, or the last chain layer).
+ */
+@Composable
+private fun CoreRoutingSection(viewModel: SettingsViewModel, uiState: SettingsUiState) {
+    val core = uiState.core
+    var showStrategy by remember { mutableStateOf(false) }
+    var showPreset by remember { mutableStateOf(false) }
+    var showRules by remember { mutableStateOf(false) }
+    var dnsPort by remember { mutableStateOf(core.localDnsPort.toString()) }
+    LaunchedEffect(core.localDnsPort) { dnsPort = core.localDnsPort.toString() }
+
+    SettingsSection(
+        title = "Routing & DNS",
+        subtitle = "V2Ray (Xray), sing-box and Clash profiles; in a chain, the last layer · changes apply on next connection"
+    ) {
+        SwitchSettingItem(
+            icon = Icons.Default.TravelExplore,
+            title = "Enable sniffing",
+            description = if (core.fakeDns) "Required by fake DNS (always on)"
+                else "Read the domain from HTTP/TLS/QUIC so domain rules work",
+            checked = core.sniffing || core.fakeDns,
+            onCheckedChange = { if (!core.fakeDns) viewModel.setCoreSniffing(it) }
+        )
+        SettingsDivider()
+        SwitchSettingItem(
+            icon = Icons.Default.Dns,
+            title = "Enable fake DNS",
+            description = "DNS returns fake IPs (198.18.0.0/15) and the core restores the domain. Faster; may break some apps. Xray and sing-box only",
+            checked = core.fakeDns,
+            onCheckedChange = { viewModel.setCoreFakeDns(it) }
+        )
+        SettingsDivider()
+        SwitchSettingItem(
+            icon = Icons.Default.Dns,
+            title = "Enable local DNS",
+            description = "Serve the core's DNS module on a local port (on the LAN too when the listen address allows LAN). Xray only",
+            checked = core.localDns,
+            onCheckedChange = { viewModel.setCoreLocalDns(it) }
+        )
+        if (core.localDns) {
+            val err = dnsPort.toIntOrNull()?.let { viewModel.localDnsPortError(it) }
+                ?: if (dnsPort.isNotBlank() && dnsPort.toIntOrNull() == null) "Enter a number" else null
+            TextFieldSettingItem(
+                icon = Icons.Default.Numbers,
+                title = "Local DNS port",
+                value = dnsPort,
+                placeholder = app.slipnet.domain.model.RoutingOptions.DEFAULT_LOCAL_DNS_PORT.toString(),
+                supportingText = err ?: "UDP and TCP, default ${app.slipnet.domain.model.RoutingOptions.DEFAULT_LOCAL_DNS_PORT}",
+                isError = err != null,
+                keyboardType = KeyboardType.Number,
+                onValueChange = { text ->
+                    dnsPort = text
+                    text.toIntOrNull()?.let { viewModel.setCoreLocalDnsPort(it) }
+                }
+            )
+        }
+        SettingsDivider()
+        ClickableSettingItem(
+            icon = Icons.Default.Hub,
+            title = "Domain strategy",
+            description = "${core.domainStrategy} (Xray; for Clash anything but AsIs lets IP rules resolve names)",
+            onClick = { showStrategy = true }
+        )
+        SettingsDivider()
+        ClickableSettingItem(
+            icon = Icons.Default.FilterList,
+            title = "Predefined rules",
+            description = "${core.preset.displayName}: ${core.preset.description}",
+            onClick = { showPreset = true }
+        )
+        SettingsDivider()
+        SwitchSettingItem(
+            icon = Icons.Default.Block,
+            title = "Block ads",
+            description = "geosite:category-ads-all. Xray and Clash (sing-box has no geosite database)",
+            checked = core.blockAds,
+            onCheckedChange = { viewModel.setCoreBlockAds(it) }
+        )
+        SettingsDivider()
+        ClickableSettingItem(
+            icon = Icons.Default.Language,
+            title = "Custom rules",
+            description = if (core.customRuleCount == 0) "None. Your own proxy / direct / block lists (checked before the predefined rules)"
+                else "${core.customRuleCount} rules (checked before the predefined rules)",
+            onClick = { showRules = true }
+        )
+    }
+
+    if (showStrategy) {
+        val info = mapOf(
+            "AsIs" to "Match rules on the domain only (default)",
+            "IPIfNonMatch" to "If no domain rule matches, resolve the name and try the IP rules",
+            "IPOnDemand" to "Resolve the name as soon as an IP rule is checked"
+        )
+        AlertDialog(
+            onDismissRequest = { showStrategy = false },
+            title = { Text("Domain strategy") },
+            text = {
+                Column {
+                    app.slipnet.domain.model.RoutingOptions.DOMAIN_STRATEGIES.forEach { st ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable { viewModel.setCoreDomainStrategy(st); showStrategy = false }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = core.domainStrategy == st, onClick = { viewModel.setCoreDomainStrategy(st); showStrategy = false })
+                            Column(modifier = Modifier.padding(start = 8.dp)) {
+                                Text(text = st)
+                                Text(text = info[st].orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showStrategy = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showPreset) {
+        AlertDialog(
+            onDismissRequest = { showPreset = false },
+            title = { Text("Predefined rules") },
+            text = {
+                Column {
+                    app.slipnet.domain.model.RoutingPreset.entries.forEach { p ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable { viewModel.setCoreRoutingPreset(p); showPreset = false }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = core.preset == p, onClick = { viewModel.setCoreRoutingPreset(p); showPreset = false })
+                            Column(modifier = Modifier.padding(start = 8.dp)) {
+                                Text(text = p.displayName)
+                                Text(text = p.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Direct traffic leaves from this device, outside the tunnel (and outside the whole chain).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPreset = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showRules) {
+        var proxy by remember { mutableStateOf(core.rulesProxy) }
+        var direct by remember { mutableStateOf(core.rulesDirect) }
+        var block by remember { mutableStateOf(core.rulesBlock) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showRules = false },
+            title = { Text("Custom rules") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "One rule per line: example.com (and subdomains), domain:, full:, keyword:, regexp:, geosite:, geoip:, an IP or CIDR. # starts a comment. Order: Block, Proxy, Direct, then predefined rules.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    val fields: List<Triple<String, String, (String) -> Unit>> = listOf(
+                        Triple("Block", block, { v: String -> block = v }),
+                        Triple("Proxy", proxy, { v: String -> proxy = v }),
+                        Triple("Direct", direct, { v: String -> direct = v })
+                    )
+                    for ((label, value, set) in fields) {
+                        val lineErr = app.slipnet.domain.model.RouteRules.firstError(value)
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { set(it); error = null },
+                            label = { Text(label) },
+                            placeholder = { Text(when (label) {
+                                "Block" -> "geosite:category-ads-all"
+                                "Proxy" -> "domain:google.com"
+                                else -> "geoip:ir\n192.168.0.0/16"
+                            }) },
+                            isError = lineErr != null,
+                            supportingText = lineErr?.let { { Text(it) } },
+                            minLines = 2,
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        )
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val e = viewModel.setCoreCustomRules(proxy, direct, block)
+                    if (e == null) showRules = false else error = e
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showRules = false }) { Text("Cancel") } }
         )
     }
 }

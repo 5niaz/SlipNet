@@ -5,6 +5,16 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-34 — Routing & DNS settings
+
+**فارسی**
+- بخش جدید «Routing & DNS» در تنظیمات (برای V2Ray/Xray، sing-box، Clash و لایه آخر زنجیره): Sniffing، Fake DNS، DNS محلی + پورت (پیش‌فرض 10853)، Domain strategy (AsIs/IPIfNonMatch/IPOnDemand)، قوانین آماده (Global، Bypass LAN، Bypass Iran، هر دو)، مسدودسازی تبلیغات، قوانین سفارشی Proxy/Direct/Block (domain:, full:, keyword:, regexp:, geosite:, geoip:, IP/CIDR).
+- IPv6 حالت سوم «Prefer IPv6». «Remote DNS» = VPN DNS؛ Listen Address = اجازه اتصال از LAN؛ Split tunneling = Per-app proxy.
+- پیش‌فرض‌ها دقیقاً مثل قبل؛ پورت DNS محلی در بررسی تداخل پورت‌ها؛ قانون نامعتبر اتصال را خراب نمی‌کند.
+
+**English**
+- domain/model/RoutingOptions.kt; Xray sniffing/fakedns/dns-in/routing rules; mihomo rules+sniffer; sing-box route rules+fakeip. Defaults produce byte-identical configs. Not device-tested.
+
 ## v2.5.6-bridge-scanner-33 — IPv6 setting
 
 **فارسی**

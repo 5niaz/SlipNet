@@ -253,7 +253,13 @@ object XrayConfigBuilder {
         forwardPort: Int = listenPort + 2,
         upstream: Upstream? = null,
         /** Local proxy auth (Settings → proxy auth): the SOCKS inbound then requires user/pass. */
-        auth: Pair<String, String>? = null
+        auth: Pair<String, String>? = null,
+        /** Settings → Routing & DNS; null = built-in behaviour (same as [RoutingOptions.DEFAULT]). */
+        routing: app.slipnet.domain.model.RoutingOptions? = null,
+        /** Codes present in geoip.dat / geosite.dat; rules naming others are dropped. Null = not checked. */
+        geoCodes: Pair<Set<String>, Set<String>>? = null,
+        /** Receives skipped-rule messages. */
+        warn: (String) -> Unit = {}
     ): String {
         // Xray 26 refuses VLESS/Trojan without TLS towards public addresses.
         // Many CDN configs (port 80, security=none) still rely on it, so dial
@@ -327,15 +333,161 @@ object XrayConfigBuilder {
                     }
                     addProperty("udp", true)
                 })
+                val r = routing ?: app.slipnet.domain.model.RoutingOptions.DEFAULT
                 add("sniffing", JsonObject().apply {
-                    addProperty("enabled", true)
-                    add("destOverride", JsonArray().apply { add("http"); add("tls"); add("quic") })
-                    addProperty("routeOnly", true)
+                    addProperty("enabled", r.effectiveSniffing)
+                    add("destOverride", JsonArray().apply {
+                        add("http"); add("tls"); add("quic")
+                        if (r.fakeDns) add("fakedns")
+                    })
+                    // Fake DNS needs the real domain as destination (the fake IP leads nowhere).
+                    addProperty("routeOnly", !r.fakeDns)
                 })
             })
             addAll(inboundsExtra)
         })
+        if (routing != null) applyRouting(root, routing, listenHost, node.isCustom, geoCodes, warn)
         return gson.toJson(root)
+    }
+
+    /**
+     * Settings → Routing & DNS: DNS servers, fake DNS, local DNS inbound,
+     * domainStrategy and rules (custom block > custom proxy > custom direct >
+     * block ads > predefined direct), placed after the built-in rules (tun DNS
+     * to dns-out, dokodemo forward), so those keep working. A custom JSON
+     * config keeps its own routing and DNS: only sniffing applies there.
+     */
+    private fun applyRouting(
+        root: JsonObject, r: app.slipnet.domain.model.RoutingOptions, listenHost: String,
+        isCustom: Boolean, geo: Pair<Set<String>, Set<String>>?, warn: (String) -> Unit
+    ) {
+        if (isCustom) {
+            if (r.hasRules || r.fakeDns || r.localDns || r.domainStrategy != "AsIs") warn("Custom Xray config: its own routing/DNS is kept; only sniffing applies")
+            return
+        }
+        val outbounds = root.getAsJsonArray("outbounds") ?: return
+        fun hasTag(t: String) = outbounds.any { (it as? JsonObject)?.get("tag")?.asString == t }
+        if (!hasTag("direct")) outbounds.add(JsonObject().apply { addProperty("tag", "direct"); addProperty("protocol", "freedom") })
+        if (!hasTag("block")) outbounds.add(JsonObject().apply { addProperty("tag", "block"); addProperty("protocol", "blackhole") })
+        val direct = outbounds.first { (it as JsonObject).get("tag")?.asString == "direct" } as JsonObject
+        // Direct traffic leaves from the Xray process, which is excluded from the VPN
+        // (addDisallowedApplication), so it uses the underlying network and cannot loop.
+        val freedomStrategy = when {
+            r.preferIpv6 -> "UseIPv6v4"
+            // with fake DNS a direct connection carries a domain: resolve it with Xray's DNS
+            // (internal lookups never get fake answers), not Go's resolver (no resolv.conf on Android).
+            r.fakeDns -> if (r.ipv6Enabled) "UseIP" else "UseIPv4"
+            else -> null
+        }
+        if (freedomStrategy != null) {
+            val st = direct.getAsJsonObject("settings") ?: JsonObject().also { direct.add("settings", it) }
+            st.addProperty("domainStrategy", freedomStrategy)
+        }
+
+        // DNS module: VPN DNS servers, fake DNS first when on.
+        val dns = root.getAsJsonObject("dns") ?: JsonObject().also { root.add("dns", it) }
+        if (r.vpnDns.isNotEmpty() || r.fakeDns) {
+            val old = dns.getAsJsonArray("servers")
+            dns.add("servers", JsonArray().apply {
+                if (r.fakeDns) add("fakedns")
+                if (r.vpnDns.isNotEmpty()) r.vpnDns.forEach { add(it) }
+                else if (old != null) old.forEach { if (!(it.isJsonPrimitive && it.asString == "fakedns")) add(it) }
+                else { add("1.1.1.1"); add("8.8.8.8") }
+            })
+        }
+        if (r.preferIpv6) dns.addProperty("queryStrategy", "UseIP")
+        if (r.fakeDns) {
+            root.add("fakedns", JsonArray().apply {
+                add(JsonObject().apply { addProperty("ipPool", app.slipnet.domain.model.RoutingOptions.FAKE_POOL_V4); addProperty("poolSize", 65535) })
+                if (r.ipv6Enabled) add(JsonObject().apply { addProperty("ipPool", app.slipnet.domain.model.RoutingOptions.FAKE_POOL_V6); addProperty("poolSize", 65535) })
+            })
+        }
+        if (r.vpnDns.isNotEmpty()) {
+            // non-A/AAAA queries forwarded by dns-out go to the first VPN DNS server
+            for (o in outbounds) {
+                val ob = o as JsonObject
+                if (ob.get("tag")?.asString == "dns-out") ob.getAsJsonObject("settings")?.addProperty("address", r.vpnDns.first())
+            }
+        }
+
+        val routing = root.getAsJsonObject("routing") ?: JsonObject().also { root.add("routing", it) }
+        val rules = routing.getAsJsonArray("rules") ?: JsonArray().also { routing.add("rules", it) }
+        if (r.domainStrategy in app.slipnet.domain.model.RoutingOptions.DOMAIN_STRATEGIES && r.domainStrategy != "AsIs") {
+            routing.addProperty("domainStrategy", r.domainStrategy)
+        }
+
+        // Local DNS: the core's DNS module on a fixed port (also on the LAN when the
+        // proxy listens on 0.0.0.0). Queries go to dns-out like the VPN's own DNS.
+        if (r.localDns) {
+            if (!hasTag("dns-out")) outbounds.add(JsonObject().apply { addProperty("tag", "dns-out"); addProperty("protocol", "dns") })
+            val inbounds = root.getAsJsonArray("inbounds")
+            val first = r.vpnDns.firstOrNull() ?: "1.1.1.1"
+            inbounds?.add(JsonObject().apply {
+                addProperty("tag", "dns-in")
+                addProperty("listen", listenHost)
+                addProperty("port", r.localDnsPort)
+                addProperty("protocol", "dokodemo-door")
+                add("settings", JsonObject().apply {
+                    addProperty("address", first)
+                    addProperty("port", 53)
+                    addProperty("network", "tcp,udp")
+                })
+            })
+            rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("inboundTag", JsonArray().apply { add("dns-in") })
+                addProperty("outboundTag", "dns-out")
+            })
+        }
+
+        fun ok(rule: app.slipnet.domain.model.RouteRule): Boolean {
+            if (geo == null) return true
+            val known = when (rule.type) {
+                app.slipnet.domain.model.RouteRule.Type.GEOIP -> geo.first
+                app.slipnet.domain.model.RouteRule.Type.GEOSITE -> geo.second
+                else -> return true
+            }
+            if (known.isEmpty() || rule.value.removePrefix("!") in known) return true
+            warn("Rule \"$rule\" skipped: not in the bundled geo files"); return false
+        }
+        fun addRules(list: List<app.slipnet.domain.model.RouteRule>, out: String) {
+            val good = list.filter { ok(it) }
+            val domains = good.filter { !it.isIp }.map { it.toXray() }
+            val ips = good.filter { it.isIp }.map { it.toXray() }
+            // tun DNS (UDP/53) is never routed by these rules: it was matched above.
+            if (domains.isNotEmpty()) rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("domain", JsonArray().apply { domains.forEach { add(it) } })
+                addProperty("outboundTag", out)
+            })
+            if (ips.isNotEmpty()) rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("ip", JsonArray().apply { ips.forEach { add(it) } })
+                addProperty("outboundTag", out)
+            })
+        }
+        fun parse(lines: List<String>): List<app.slipnet.domain.model.RouteRule> {
+            val (good, bad) = app.slipnet.domain.model.RouteRules.parseAll(lines)
+            bad.forEach { warn("Rule skipped: $it") }
+            return good
+        }
+        val proxyTag = (outbounds.firstOrNull() as? JsonObject)?.get("tag")?.asString ?: "proxy"
+        addRules(parse(r.customBlock), "block")
+        addRules(parse(r.customProxy), proxyTag)
+        addRules(parse(r.customDirect), "direct")
+        if (r.blockAds) addRules(listOf(app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "category-ads-all")), "block")
+        val pre = mutableListOf<app.slipnet.domain.model.RouteRule>()
+        if (r.bypassLan) {
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "private")
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOIP, "private")
+        }
+        if (r.bypassIran) {
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.DOMAIN, "ir")
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "category-ir")
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOIP, "ir")
+        }
+        addRules(pre, "direct")
+        if (rules.size() == 0) root.remove("routing")
     }
 
     /**

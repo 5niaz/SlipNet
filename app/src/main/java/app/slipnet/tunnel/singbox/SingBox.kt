@@ -55,7 +55,9 @@ object SingBox {
         fun start(
             context: Context, node: V2rayNode, listenHost: String, listenPort: Int,
             upstream: XrayConfigBuilder.Upstream?, only: String? = null,
-            contentOverride: String? = null, onLine: (String) -> Unit = {}
+            contentOverride: String? = null,
+            routing: app.slipnet.domain.model.RoutingOptions? = null, iran: Pair<List<String>, List<String>>? = null,
+            onLine: (String) -> Unit = {}
         ): Result<Unit> {
             stop()
             if (!isAvailable(context)) return Result.failure(RuntimeException("sing-box core is not in this build for this CPU"))
@@ -68,7 +70,8 @@ object SingBox {
             val up = upstream?.let { SingBoxConfig.Upstream(it.host, it.port, it.username, it.password) }
             val cfg = try {
                 SingBoxConfig.buildRuntime(o, content, listenHost, listenPort, controllerPort, secret, up,
-                    app.slipnet.tunnel.clash.Clash.systemDns(context), only = only)
+                    app.slipnet.tunnel.clash.Clash.systemDns(context), only = only,
+                    routing = routing, iran = iran, warn = { Log.w(TAG, it) })
             } catch (e: Exception) { return Result.failure(RuntimeException(e.message ?: "invalid config")) }
             val cfgFile = File(dir, "config.json")
             cfgFile.writeText(cfg)

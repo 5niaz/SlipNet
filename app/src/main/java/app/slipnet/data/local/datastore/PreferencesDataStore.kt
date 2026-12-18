@@ -87,6 +87,17 @@ class PreferencesDataStore @Inject constructor(
         // Geo-Bypass Keys
         val GEO_BYPASS_ENABLED = booleanPreferencesKey("geo_bypass_enabled")
         val GEO_BYPASS_COUNTRY = stringPreferencesKey("geo_bypass_country")
+        // Routing & DNS for V2Ray-family cores (Xray / sing-box / mihomo)
+        val CORE_SNIFFING = booleanPreferencesKey("core_sniffing")
+        val CORE_FAKE_DNS = booleanPreferencesKey("core_fake_dns")
+        val CORE_LOCAL_DNS = booleanPreferencesKey("core_local_dns")
+        val CORE_LOCAL_DNS_PORT = intPreferencesKey("core_local_dns_port")
+        val CORE_DOMAIN_STRATEGY = stringPreferencesKey("core_domain_strategy")
+        val CORE_ROUTING_PRESET = stringPreferencesKey("core_routing_preset")
+        val CORE_BLOCK_ADS = booleanPreferencesKey("core_block_ads")
+        val CORE_RULES_PROXY = stringPreferencesKey("core_rules_proxy")
+        val CORE_RULES_DIRECT = stringPreferencesKey("core_rules_direct")
+        val CORE_RULES_BLOCK = stringPreferencesKey("core_rules_block")
         // Global DNS Resolver Override
         val GLOBAL_RESOLVER_ENABLED = booleanPreferencesKey("global_resolver_enabled")
         val GLOBAL_RESOLVER_LIST = stringPreferencesKey("global_resolver_list")
@@ -688,6 +699,37 @@ class PreferencesDataStore @Inject constructor(
         }
     }
 
+    // Routing & DNS (V2Ray-family cores). Defaults = behaviour before these settings.
+    val coreSniffing: Flow<Boolean> = dataStore.data.map { it[Keys.CORE_SNIFFING] ?: true }
+    suspend fun setCoreSniffing(v: Boolean) { dataStore.edit { it[Keys.CORE_SNIFFING] = v } }
+    val coreFakeDns: Flow<Boolean> = dataStore.data.map { it[Keys.CORE_FAKE_DNS] ?: false }
+    suspend fun setCoreFakeDns(v: Boolean) { dataStore.edit { it[Keys.CORE_FAKE_DNS] = v } }
+    val coreLocalDns: Flow<Boolean> = dataStore.data.map { it[Keys.CORE_LOCAL_DNS] ?: false }
+    suspend fun setCoreLocalDns(v: Boolean) { dataStore.edit { it[Keys.CORE_LOCAL_DNS] = v } }
+    val coreLocalDnsPort: Flow<Int> = dataStore.data.map { it[Keys.CORE_LOCAL_DNS_PORT] ?: app.slipnet.domain.model.RoutingOptions.DEFAULT_LOCAL_DNS_PORT }
+    suspend fun setCoreLocalDnsPort(v: Int) { dataStore.edit { it[Keys.CORE_LOCAL_DNS_PORT] = v } }
+    val coreDomainStrategy: Flow<String> = dataStore.data.map {
+        it[Keys.CORE_DOMAIN_STRATEGY]?.takeIf { s -> s in app.slipnet.domain.model.RoutingOptions.DOMAIN_STRATEGIES } ?: "AsIs"
+    }
+    suspend fun setCoreDomainStrategy(v: String) { dataStore.edit { it[Keys.CORE_DOMAIN_STRATEGY] = v } }
+    val coreRoutingPreset: Flow<app.slipnet.domain.model.RoutingPreset> = dataStore.data.map {
+        app.slipnet.domain.model.RoutingPreset.fromValue(it[Keys.CORE_ROUTING_PRESET])
+    }
+    suspend fun setCoreRoutingPreset(v: app.slipnet.domain.model.RoutingPreset) { dataStore.edit { it[Keys.CORE_ROUTING_PRESET] = v.value } }
+    val coreBlockAds: Flow<Boolean> = dataStore.data.map { it[Keys.CORE_BLOCK_ADS] ?: false }
+    suspend fun setCoreBlockAds(v: Boolean) { dataStore.edit { it[Keys.CORE_BLOCK_ADS] = v } }
+    /** Custom rules as text, one rule per line: Triple(proxy, direct, block). */
+    val coreCustomRules: Flow<Triple<String, String, String>> = dataStore.data.map {
+        Triple(it[Keys.CORE_RULES_PROXY] ?: "", it[Keys.CORE_RULES_DIRECT] ?: "", it[Keys.CORE_RULES_BLOCK] ?: "")
+    }
+    suspend fun setCoreCustomRules(proxy: String, direct: String, block: String) {
+        dataStore.edit {
+            it[Keys.CORE_RULES_PROXY] = proxy
+            it[Keys.CORE_RULES_DIRECT] = direct
+            it[Keys.CORE_RULES_BLOCK] = block
+        }
+    }
+
     // Remote DNS Settings
     val remoteDnsMode: Flow<String> = dataStore.data.map { prefs ->
         prefs[Keys.REMOTE_DNS_MODE] ?: "default"
@@ -1111,7 +1153,8 @@ enum class DomainRoutingMode(val value: String) {
  */
 enum class Ipv6Mode(val value: String, val displayName: String, val description: String) {
     BLOCK("block", "Block (default)", "IPv4 only. IPv6 is stopped inside the VPN, so it can't leak."),
-    TUNNEL("tunnel", "Through tunnel", "IPv6 goes through the proxy too. Needs a server with IPv6.");
+    TUNNEL("tunnel", "Through tunnel", "IPv6 goes through the proxy too. Needs a server with IPv6."),
+    PREFER("prefer", "Prefer IPv6", "Like Through tunnel, and V2Ray direct traffic and DNS prefer IPv6 addresses (UseIPv6v4).");
 
     companion object {
         fun fromValue(value: String): Ipv6Mode = entries.find { it.value == value } ?: BLOCK

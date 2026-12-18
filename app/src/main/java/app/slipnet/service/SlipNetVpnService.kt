@@ -1436,7 +1436,10 @@ class SlipNetVpnService : VpnService() {
                 startV2rayCore(
                     xray, profile.toV2rayNode(), layerPort, layerHost, up,
                     if (isLast) localProxyAuth() else null,
-                    frontPsiphon = isLast, frontId = "chain-psiphon-$layerIndex"
+                    frontPsiphon = isLast, frontId = "chain-psiphon-$layerIndex",
+                    // routing rules run in the layer the apps talk to; "direct" there
+                    // leaves from the device and skips the whole chain.
+                    applyRouting = isLast
                 )
             }
             else -> Result.failure(Exception("${profile.tunnelType.displayName} cannot be used in a chain"))
@@ -3547,8 +3550,39 @@ class SlipNetVpnService : VpnService() {
         val httpPort = preferencesDataStore.httpProxyPort.first()
         val httpOn = preferencesDataStore.httpProxyEnabled.first() ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && preferencesDataStore.appendHttpProxyToVpn.first())
-        return app.slipnet.domain.model.PortPlan.configError(socksPort, httpPort, httpOn)
-            ?.let { "$it. Change it in Settings → Proxy Settings." }
+        val dnsPort = if (preferencesDataStore.coreLocalDns.first()) preferencesDataStore.coreLocalDnsPort.first() else null
+        return app.slipnet.domain.model.PortPlan.configError(socksPort, httpPort, httpOn, dnsPort)
+            ?.let { "$it. Change it in Settings → " + (if (it.startsWith("Local DNS")) "Routing & DNS." else "Proxy Settings.") }
+    }
+
+    /**
+     * Settings → Routing & DNS for the V2Ray-family core facing the apps (single
+     * profile, or the last chain layer). VPN DNS = the remote DNS setting when it
+     * is set to custom public IPs, else the cores' built-in servers.
+     */
+    private suspend fun routingOptions(): app.slipnet.domain.model.RoutingOptions {
+        val p = preferencesDataStore
+        val (proxy, direct, block) = p.coreCustomRules.first()
+        val ipv6 = try { p.ipv6Mode.first() } catch (_: Exception) { Ipv6Mode.BLOCK }
+        val vpnDns = if (p.remoteDnsMode.first() == "custom") {
+            listOf(p.customRemoteDns.first(), p.customRemoteDnsFallback.first())
+                .map { it.trim() }.filter { it.isNotEmpty() && it == v2rayTunDns(it) }.distinct()
+        } else emptyList()
+        return app.slipnet.domain.model.RoutingOptions(
+            sniffing = p.coreSniffing.first(),
+            fakeDns = p.coreFakeDns.first(),
+            localDns = p.coreLocalDns.first(),
+            localDnsPort = p.coreLocalDnsPort.first(),
+            domainStrategy = p.coreDomainStrategy.first(),
+            preset = p.coreRoutingPreset.first(),
+            blockAds = p.coreBlockAds.first(),
+            customProxy = app.slipnet.domain.model.RouteRules.splitText(proxy),
+            customDirect = app.slipnet.domain.model.RouteRules.splitText(direct),
+            customBlock = app.slipnet.domain.model.RouteRules.splitText(block),
+            vpnDns = vpnDns,
+            ipv6Enabled = ipv6 != Ipv6Mode.BLOCK,
+            preferIpv6 = ipv6 == Ipv6Mode.PREFER
+        )
     }
 
     /**
@@ -3607,10 +3641,13 @@ class SlipNetVpnService : VpnService() {
         upstream: app.slipnet.tunnel.v2ray.XrayConfigBuilder.Upstream?,
         auth: Pair<String, String>?,
         frontPsiphon: Boolean,
-        frontId: String
+        frontId: String,
+        /** Apply Settings → Routing & DNS (single profile / last chain layer only). */
+        applyRouting: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!(frontPsiphon && app.slipnet.tunnel.aether.AetherConfig.isPsiphon(node))) {
-            return@withContext core.start(this@SlipNetVpnService, node, port, host, upstream, auth)
+            val routing = if (applyRouting) routingOptions() else null
+            return@withContext core.start(this@SlipNetVpnService, node, port, host, upstream, auth, routing)
         }
         val internal = try { java.net.ServerSocket(0).use { it.localPort } } catch (e: Exception) {
             return@withContext Result.failure(e)
@@ -5596,7 +5633,7 @@ class SlipNetVpnService : VpnService() {
     /** Publish Settings → IPv6 to the tunnel layer (hev, DNS answers, SOCKS bridges). */
     private suspend fun applyIpv6Policy() {
         val mode = try { preferencesDataStore.ipv6Mode.first() } catch (_: Exception) { Ipv6Mode.BLOCK }
-        Ipv6Policy.allowIpv6 = mode == Ipv6Mode.TUNNEL
+        Ipv6Policy.allowIpv6 = mode != Ipv6Mode.BLOCK
     }
 
     private suspend fun establishVpnInterface(dnsServer: String): ParcelFileDescriptor? {

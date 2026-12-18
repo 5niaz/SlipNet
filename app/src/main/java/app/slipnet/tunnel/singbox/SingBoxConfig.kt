@@ -373,10 +373,97 @@ object SingBoxConfig {
      * source's outbounds, an urltest group when there are several, and the
      * chain upstream as every proxy's detour.
      */
+    /**
+     * Settings → Routing & DNS for sing-box: sniff, fake IP, and route rules in
+     * the Xray order (custom block, custom proxy, custom direct, predefined
+     * direct). sing-box 1.12+ has no geosite/geoip database: geoip:private maps
+     * to ip_is_private, geosite:category-ir / geoip:ir to the bundled Iran lists,
+     * other geo codes and "Block ads" are skipped with a log line.
+     */
+    private fun applyRouting(
+        cfg: JSONObject, r: app.slipnet.domain.model.RoutingOptions, proxyTag: String,
+        iran: Pair<List<String>, List<String>>?, warn: (String) -> Unit
+    ) {
+        val route = cfg.getJSONObject("route")
+        val rules = route.getJSONArray("rules")
+        val added = JSONArray()
+        fun emit(list: List<app.slipnet.domain.model.RouteRule>, action: JSONObject.() -> Unit) {
+            val m = linkedMapOf<String, JSONArray>()
+            var private = false; var ir = false
+            for (x in list) when (x.type) {
+                app.slipnet.domain.model.RouteRule.Type.DOMAIN -> m.getOrPut("domain_suffix") { JSONArray() }.put(x.value)
+                app.slipnet.domain.model.RouteRule.Type.FULL -> m.getOrPut("domain") { JSONArray() }.put(x.value)
+                app.slipnet.domain.model.RouteRule.Type.KEYWORD -> m.getOrPut("domain_keyword") { JSONArray() }.put(x.value)
+                app.slipnet.domain.model.RouteRule.Type.REGEXP -> m.getOrPut("domain_regex") { JSONArray() }.put(x.value)
+                app.slipnet.domain.model.RouteRule.Type.CIDR -> m.getOrPut("ip_cidr") { JSONArray() }.put(x.value)
+                app.slipnet.domain.model.RouteRule.Type.GEOIP -> when (x.value) {
+                    "private" -> private = true
+                    "ir" -> if (iran != null) ir = true else warn("Rule \"$x\" skipped: Iran list not loaded")
+                    else -> warn("Rule \"$x\" skipped: sing-box has no geoip database")
+                }
+                app.slipnet.domain.model.RouteRule.Type.GEOSITE -> when (x.value) {
+                    "private" -> private = true
+                    "category-ir" -> if (iran != null) ir = true else warn("Rule \"$x\" skipped: Iran list not loaded")
+                    else -> warn("Rule \"$x\" skipped: sing-box has no geosite database")
+                }
+            }
+            // domain and IP matchers in separate rules, so they never AND together
+            val dm = m.filterKeys { it != "ip_cidr" }
+            if (dm.isNotEmpty()) added.put(JSONObject().apply { dm.forEach { (k, v) -> put(k, v) }; action() })
+            m["ip_cidr"]?.let { added.put(JSONObject().put("ip_cidr", it).apply { action() }) }
+            if (private) added.put(JSONObject().put("ip_is_private", true).apply { action() })
+            if (ir && iran != null) {
+                if (iran.first.isNotEmpty()) added.put(JSONObject().put("domain_suffix", JSONArray(iran.first)).apply { action() })
+                if (iran.second.isNotEmpty()) added.put(JSONObject().put("ip_cidr", JSONArray(iran.second)).apply { action() })
+            }
+        }
+        fun parse(lines: List<String>): List<app.slipnet.domain.model.RouteRule> {
+            val (good, bad) = app.slipnet.domain.model.RouteRules.parseAll(lines)
+            bad.forEach { warn("Rule skipped: $it") }
+            return good
+        }
+        val direct: JSONObject.() -> Unit = { put("action", "route"); put("outbound", "direct") }
+        emit(parse(r.customBlock)) { put("action", "reject") }
+        emit(parse(r.customProxy)) { put("action", "route"); put("outbound", proxyTag) }
+        emit(parse(r.customDirect), direct)
+        if (r.blockAds) warn("Block ads skipped: sing-box has no geosite database")
+        val pre = mutableListOf<app.slipnet.domain.model.RouteRule>()
+        if (r.bypassLan) pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOIP, "private")
+        if (r.bypassIran) {
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.DOMAIN, "ir")
+            pre += app.slipnet.domain.model.RouteRule(app.slipnet.domain.model.RouteRule.Type.GEOSITE, "category-ir")
+        }
+        emit(pre, direct)
+
+        val needSniff = r.effectiveSniffing && (added.length() > 0 || r.fakeDns)
+        val newRules = JSONArray()
+        // sniff first so domain rules see the sniffed name; DNS hijack stays next.
+        if (needSniff) newRules.put(JSONObject().put("inbound", JSONArray().put("in")).put("action", "sniff"))
+        for (i in 0 until rules.length()) newRules.put(rules.get(i))
+        for (i in 0 until added.length()) newRules.put(added.get(i))
+        route.put("rules", newRules)
+
+        if (r.fakeDns) {
+            val dns = cfg.getJSONObject("dns")
+            dns.getJSONArray("servers").put(JSONObject().put("type", "fakeip").put("tag", "fakeip")
+                .put("inet4_range", app.slipnet.domain.model.RoutingOptions.FAKE_POOL_V4).apply {
+                    if (r.ipv6Enabled) put("inet6_range", app.slipnet.domain.model.RoutingOptions.FAKE_POOL_V6)
+                })
+            dns.put("rules", JSONArray().put(JSONObject()
+                .put("query_type", JSONArray(if (r.ipv6Enabled) listOf("A", "AAAA") else listOf("A")))
+                .put("server", "fakeip")))
+        }
+    }
+
     fun buildRuntime(
         o: Options, content: String, listenHost: String, listenPort: Int,
         controllerPort: Int, secret: String, upstream: Upstream?, dns: List<String>,
-        logLevel: String = "warn", only: String? = null
+        logLevel: String = "warn", only: String? = null,
+        /** Settings → Routing & DNS (null = everything to the proxy, as before). */
+        routing: app.slipnet.domain.model.RoutingOptions? = null,
+        /** Iran lists (domains, CIDRs) from assets/geo for the "Bypass Iran" preset and geosite:category-ir / geoip:ir. */
+        iran: Pair<List<String>, List<String>>? = null,
+        warn: (String) -> Unit = {}
     ): String {
         val (items, errors) = parse(content)
         val list = if (only != null) items.filter { it.optString("tag") == only } else items
@@ -410,7 +497,8 @@ object SingBoxConfig {
         // DNS from tun2socks (UDP/53 to the VPN's DNS IP) is answered by sing-box's own DNS
         // over TCP through the selected outbound, so it works when the server has UDP off
         // and never goes to a local/ISP resolver.
-        val tunnelDns = JSONObject().put("type", "tcp").put("tag", "tunnel-dns").put("server", "1.1.1.1").put("detour", final)
+        val tunnelDnsServer = routing?.vpnDns?.firstOrNull { !it.contains(':') } ?: "1.1.1.1"
+        val tunnelDns = JSONObject().put("type", "tcp").put("tag", "tunnel-dns").put("server", tunnelDnsServer).put("detour", final)
         val cfg = JSONObject()
             .put("log", JSONObject().put("level", logLevel).put("timestamp", false))
             .put("dns", JSONObject().put("servers", JSONArray().put(dnsObj).put(tunnelDns)).put("final", "tunnel-dns"))
@@ -419,6 +507,7 @@ object SingBoxConfig {
             .put("outbounds", outbounds)
             .put("route", JSONObject().put("final", final).put("default_domain_resolver", "resolver").put("auto_detect_interface", false)
                 .put("rules", JSONArray().put(JSONObject().put("inbound", JSONArray().put("in")).put("port", 53).put("action", "hijack-dns"))))
+        if (routing != null) applyRouting(cfg, routing, final, iran, warn)
         if (endpoints.length() > 0) cfg.put("endpoints", endpoints)
         if (controllerPort > 0) cfg.put("experimental", JSONObject().put("clash_api",
             JSONObject().put("external_controller", "127.0.0.1:$controllerPort").put("secret", secret)))

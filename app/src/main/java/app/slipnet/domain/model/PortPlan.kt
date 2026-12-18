@@ -45,13 +45,25 @@ object PortPlan {
         else -> null
     }
 
+    /** Error for the local DNS port (Settings → Routing & DNS) against the SOCKS5/HTTP ports, or null. */
+    fun localDnsPortError(socksPort: Int, httpPort: Int?, dnsPort: Int): String? = when {
+        dnsPort < MIN_PORT || dnsPort > 65535 -> "Use a port from $MIN_PORT to 65535"
+        dnsPort in reserved(socksPort) ->
+            "Local DNS port must not be in ${socksPort}–${socksPort + RESERVED_SPAN - 1} (SOCKS5 port and the ports after it are used internally)"
+        httpPort != null && dnsPort == httpPort -> "Local DNS port must differ from the HTTP proxy port"
+        else -> null
+    }
+
     /**
      * Error for the whole port configuration at connect time, or null.
      * [httpEnabled] = HTTP proxy or "append HTTP proxy to VPN" is on.
+     * [localDnsPort] = local DNS port when local DNS is on, else null.
      */
-    fun configError(socksPort: Int, httpPort: Int, httpEnabled: Boolean): String? {
+    fun configError(socksPort: Int, httpPort: Int, httpEnabled: Boolean, localDnsPort: Int? = null): String? {
         socksPortError(socksPort)?.let { return "Proxy port $socksPort: $it" }
         if (httpEnabled) httpPortError(socksPort, httpPort)?.let { return "HTTP proxy port $httpPort: $it" }
+        if (localDnsPort != null) localDnsPortError(socksPort, if (httpEnabled) httpPort else null, localDnsPort)
+            ?.let { return "Local DNS port $localDnsPort: $it" }
         return null
     }
 
@@ -74,6 +86,6 @@ object PortPlan {
     }
 
     /** Ports a dynamically allocated internal port must avoid for this configuration. */
-    fun avoidSet(socksPort: Int, httpPort: Int?): Set<Int> =
-        reserved(socksPort).toSet() + listOfNotNull(httpPort)
+    fun avoidSet(socksPort: Int, httpPort: Int?, localDnsPort: Int? = null): Set<Int> =
+        reserved(socksPort).toSet() + listOfNotNull(httpPort, localDnsPort)
 }

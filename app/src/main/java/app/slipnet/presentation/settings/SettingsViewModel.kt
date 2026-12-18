@@ -75,9 +75,28 @@ data class SettingsUiState(
     val remoteDnsMode: String = "default",
     val customRemoteDns: String = "",
     val customRemoteDnsFallback: String = "",
+    // Routing & DNS (V2Ray-family cores)
+    val core: CoreRoutingUi = CoreRoutingUi(),
     // Update checker
     val updateCheckResult: UpdateCheckResult = UpdateCheckResult.IDLE
 )
+
+/** Settings → Routing & DNS. Defaults match the behaviour before these settings existed. */
+data class CoreRoutingUi(
+    val sniffing: Boolean = true,
+    val fakeDns: Boolean = false,
+    val localDns: Boolean = false,
+    val localDnsPort: Int = app.slipnet.domain.model.RoutingOptions.DEFAULT_LOCAL_DNS_PORT,
+    val domainStrategy: String = "AsIs",
+    val preset: app.slipnet.domain.model.RoutingPreset = app.slipnet.domain.model.RoutingPreset.GLOBAL,
+    val blockAds: Boolean = false,
+    val rulesProxy: String = "",
+    val rulesDirect: String = "",
+    val rulesBlock: String = ""
+) {
+    val customRuleCount: Int get() = listOf(rulesProxy, rulesDirect, rulesBlock)
+        .sumOf { app.slipnet.domain.model.RouteRules.splitText(it).count { l -> !l.startsWith("#") } }
+}
 
 enum class UpdateCheckResult {
     IDLE,
@@ -264,6 +283,8 @@ class SettingsViewModel @Inject constructor(
                     proxyAuthUsername = proxyAuth.username,
                     proxyAuthPassword = proxyAuth.password
                 )
+            }.combine(coreRoutingFlow()) { state, core ->
+                state.copy(core = core)
             }.combine(dnsPoolFlow) { state, pool ->
                 state.copy(
                     dnsPoolEnabled = pool.first,
@@ -328,6 +349,53 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesDataStore.setSleepTimerMinutes(minutes)
         }
+    }
+
+    private fun coreRoutingFlow() = combine(
+        combine(
+            preferencesDataStore.coreSniffing,
+            preferencesDataStore.coreFakeDns,
+            preferencesDataStore.coreLocalDns,
+            preferencesDataStore.coreLocalDnsPort,
+            preferencesDataStore.coreDomainStrategy
+        ) { sniff, fake, local, port, strategy -> CoreRoutingUi(sniff, fake, local, port, strategy) },
+        preferencesDataStore.coreRoutingPreset,
+        preferencesDataStore.coreBlockAds,
+        preferencesDataStore.coreCustomRules
+    ) { base, preset, ads, rules ->
+        base.copy(preset = preset, blockAds = ads, rulesProxy = rules.first, rulesDirect = rules.second, rulesBlock = rules.third)
+    }
+
+    fun setCoreSniffing(v: Boolean) { viewModelScope.launch { preferencesDataStore.setCoreSniffing(v) } }
+    fun setCoreFakeDns(v: Boolean) { viewModelScope.launch { preferencesDataStore.setCoreFakeDns(v) } }
+    fun setCoreLocalDns(v: Boolean) { viewModelScope.launch { preferencesDataStore.setCoreLocalDns(v) } }
+    fun setCoreDomainStrategy(v: String) {
+        if (v in app.slipnet.domain.model.RoutingOptions.DOMAIN_STRATEGIES) viewModelScope.launch { preferencesDataStore.setCoreDomainStrategy(v) }
+    }
+    fun setCoreRoutingPreset(v: app.slipnet.domain.model.RoutingPreset) { viewModelScope.launch { preferencesDataStore.setCoreRoutingPreset(v) } }
+    fun setCoreBlockAds(v: Boolean) { viewModelScope.launch { preferencesDataStore.setCoreBlockAds(v) } }
+
+    /** Error for a local DNS port against the current SOCKS5/HTTP ports, or null. */
+    fun localDnsPortError(port: Int): String? {
+        val st = _uiState.value
+        val http = if (st.httpProxyEnabled || st.appendHttpProxyToVpn) st.httpProxyPort else null
+        return app.slipnet.domain.model.PortPlan.localDnsPortError(st.proxyListenPort, http, port)
+    }
+
+    /** Saves the port when valid; returns the error otherwise. */
+    fun setCoreLocalDnsPort(port: Int): String? {
+        localDnsPortError(port)?.let { return it }
+        viewModelScope.launch { preferencesDataStore.setCoreLocalDnsPort(port) }
+        return null
+    }
+
+    /** Validates and saves custom rules; returns the first error (nothing saved) or null. */
+    fun setCoreCustomRules(proxy: String, direct: String, block: String): String? {
+        for ((label, text) in listOf("Proxy" to proxy, "Direct" to direct, "Block" to block)) {
+            app.slipnet.domain.model.RouteRules.firstError(text)?.let { return "$label: $it" }
+        }
+        viewModelScope.launch { preferencesDataStore.setCoreCustomRules(proxy.trim(), direct.trim(), block.trim()) }
+        return null
     }
 
     fun setIpv6Mode(mode: Ipv6Mode) {
