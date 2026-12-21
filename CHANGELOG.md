@@ -5,7 +5,7 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
-## v2.5.6-bridge-scanner-35 — OpenVPN fixes
+## v2.5.6-bridge-scanner-36 — OpenVPN fixes
 
 **فارسی**
 - خطای واقعی OpenVPN/L2TP حالا کنار پیام کوتاه نشان داده و لاگ می‌شود (قبلاً همه به «TLS handshake error» تبدیل می‌شد). «DNS tunnel timed out» برای OpenVPN به «Connection timed out» تغییر کرد.
