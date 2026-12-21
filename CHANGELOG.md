@@ -10,10 +10,10 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 **فارسی**
 - خطای واقعی OpenVPN/L2TP حالا کنار پیام کوتاه نشان داده و لاگ می‌شود (قبلاً همه به «TLS handshake error» تبدیل می‌شد). «DNS tunnel timed out» برای OpenVPN به «Connection timed out» تغییر کرد.
 - UDP: بسته اول هر ۲ ثانیه دوباره فرستاده می‌شود. ارسال مجدد بسته‌های handshake با فاصله ۱/۲/۴/۸ ثانیه تا حدود ۶۰ ثانیه (قبلاً ۷ ثانیه).
-- بررسی گواهی سرور مثل OpenVPN اصلی: شرط server-use فقط با remote-cert-tls؛ CAهای قدیمی و امضای SHA1/MD5 پذیرفته می‌شوند. TLS 1.0+ و الگوریتم‌های قدیمی (RSA kex، 3DES، RSA زیر ۱۰۲۴) برای سرورهای قدیمی فعال شد.
+- بررسی گواهی سرور مثل OpenVPN اصلی: شرط server-use فقط با remote-cert-tls؛ CAهای قدیمی و امضای SHA1/MD5 پذیرفته می‌شوند. TLS 1.0+ و کلیدهای RSA زیر ۱۰۲۴ برای سرورهای قدیمی فعال شد.
 
 **English**
-- VpnConnectionManager: raw error logged and appended to hints. govpn patch: UDP ClientEndpointResend, exponential retransmit (~60s), relaxed cert verification fallback. nilvpn: TLS min 1.0, GODEBUG tlsrsakex/tls3des/rsa1024min. Sandbox: VPN Gate 10→14 of 36 (AUTH_FAILED noise). Not device-tested.
+- VpnConnectionManager: raw error logged and appended to hints. govpn patch: UDP ClientEndpointResend, exponential retransmit (~60s), relaxed cert verification fallback. nilvpn: TLS min 1.0, GODEBUG rsa1024min=0 (tlsrsakex/tls3des removed in Go 1.27). Sandbox: VPN Gate 10→14 of 36 (AUTH_FAILED noise). Not device-tested.
 
 ## v2.5.6-bridge-scanner-34 — Routing & DNS settings
 

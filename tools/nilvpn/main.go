@@ -3,10 +3,9 @@
 // SOCKS5 proxy (CONNECT + UDP ASSOCIATE). Hostnames are resolved inside the
 // tunnel. Modes: run, probe, scan.
 
-// Old OpenVPN/SoftEther servers still use RSA key exchange, 3DES and small
-// RSA keys, which newer Go refuses by default; OpenVPN clients accept them.
-//go:debug tlsrsakex=1
-//go:debug tls3des=1
+// Old OpenVPN/SoftEther servers may still use RSA keys under 1024 bits,
+// which newer Go refuses by default; OpenVPN clients accept them.
+// (tlsrsakex/tls3des GODEBUGs were removed in Go 1.27.)
 //go:debug rsa1024min=0
 package main
 
