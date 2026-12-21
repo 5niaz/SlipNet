@@ -1,5 +1,5 @@
 diff --git a/protocols/openvpn/client.go b/protocols/openvpn/client.go
-index af3b6cd..042238f 100644
+index af3b6cd..2676f04 100644
 --- a/protocols/openvpn/client.go
 +++ b/protocols/openvpn/client.go
 @@ -53,7 +53,11 @@ func (c *Client) Start(ctx context.Context) (*govpn.Session, error) {
@@ -15,6 +15,241 @@ index af3b6cd..042238f 100644
  		if dialErr == nil {
  			config = candidate
  			break
+@@ -75,7 +79,11 @@ func (c *Client) Start(ctx context.Context) (*govpn.Session, error) {
+ 	conn = protectedConn
+ 	c.logf("%s transport connected: local=%s remote=%s", network, conn.LocalAddr(), conn.RemoteAddr())
+ 	setHandshakeDeadline(ctx, conn)
+-	endpoint, err := protocol.ClientEndpoint(conn)
++	var resend time.Duration
++	if !strings.HasPrefix(network, "tcp") {
++		resend = 2 * time.Second
++	}
++	endpoint, err := protocol.ClientEndpointResend(conn, resend)
+ 	if err != nil {
+ 		_ = conn.Close()
+ 		return nil, err
+diff --git a/protocols/openvpn/internal/endpoint_handshake.go b/protocols/openvpn/internal/endpoint_handshake.go
+index 8c78638..b0ba35d 100644
+--- a/protocols/openvpn/internal/endpoint_handshake.go
++++ b/protocols/openvpn/internal/endpoint_handshake.go
+@@ -3,9 +3,18 @@ package openvpn
+ import (
+ 	"errors"
+ 	"net"
++	"sync"
++	"time"
+ )
+ 
+ func ClientEndpoint(conn net.Conn) (*endpoint, error) {
++	return ClientEndpointResend(conn, 0)
++}
++
++// ClientEndpointResend is ClientEndpoint that, when resend > 0 (UDP), sends
++// the hard reset again every resend interval until the server answers, so a
++// single lost datagram does not stall the handshake until its deadline.
++func ClientEndpointResend(conn net.Conn, resend time.Duration) (*endpoint, error) {
+ 	local, err := NewSessionID()
+ 	if err != nil {
+ 		return nil, err
+@@ -17,18 +26,50 @@ func ClientEndpoint(conn net.Conn) (*endpoint, error) {
+ 	if _, err := conn.Write(reset); err != nil {
+ 		return nil, err
+ 	}
+-	buffer := make([]byte, 65535)
+-	n, err := conn.Read(buffer)
+-	if err != nil {
+-		return nil, err
++	var once sync.Once
++	done := make(chan struct{})
++	stop := func() { once.Do(func() { close(done) }) }
++	defer stop()
++	if resend > 0 {
++		go func() {
++			t := time.NewTicker(resend)
++			defer t.Stop()
++			for i := 0; i < 30; i++ {
++				select {
++				case <-done:
++					return
++				case <-t.C:
++					if _, err := conn.Write(reset); err != nil {
++						return
++					}
++				}
++			}
++		}()
+ 	}
+-	response, err := DecodeControl(buffer[:n])
+-	if err != nil {
+-		return nil, err
+-	}
+-	if response.Opcode != ControlHardResetServerV2 {
+-		return nil, errors.New("openvpn: expected server hard reset")
++	buffer := make([]byte, 65535)
++	var response Packet
++	for {
++		n, err := conn.Read(buffer)
++		if err != nil {
++			return nil, err
++		}
++		decoded, err := DecodeControl(buffer[:n])
++		if err != nil {
++			if resend > 0 {
++				continue // stray or corrupted datagram on UDP
++			}
++			return nil, err
++		}
++		if decoded.Opcode != ControlHardResetServerV2 {
++			if resend > 0 {
++				continue
++			}
++			return nil, errors.New("openvpn: expected server hard reset")
++		}
++		response = decoded
++		break
+ 	}
++	stop()
+ 	endpoint := newEndpoint(conn, local, response.LocalSessionID)
+ 	if err := endpoint.sendAck(response.PacketID); err != nil {
+ 		_ = endpoint.Close()
+diff --git a/protocols/openvpn/internal/endpoint_retransmit.go b/protocols/openvpn/internal/endpoint_retransmit.go
+index aac1b24..4fd43d4 100644
+--- a/protocols/openvpn/internal/endpoint_retransmit.go
++++ b/protocols/openvpn/internal/endpoint_retransmit.go
+@@ -15,10 +15,16 @@ func (e *endpoint) retransmitLoop() {
+ 			exhausted := false
+ 			e.pendingMu.Lock()
+ 			for _, packet := range e.pending {
+-				if now.Sub(packet.lastSent) < time.Second {
++				// Back off 1s, 2s, 4s, then every 8s (like OpenVPN's reliable
++				// layer) so slow or lossy links get ~60s before giving up.
++				wait := time.Second << (packet.attempts - 1)
++				if wait > 8*time.Second || wait <= 0 {
++					wait = 8 * time.Second
++				}
++				if now.Sub(packet.lastSent) < wait {
+ 					continue
+ 				}
+-				if packet.attempts >= 6 {
++				if packet.attempts >= 11 {
+ 					exhausted = true
+ 					break
+ 				}
+diff --git a/protocols/openvpn/tls.go b/protocols/openvpn/tls.go
+index b50ed38..419dca1 100644
+--- a/protocols/openvpn/tls.go
++++ b/protocols/openvpn/tls.go
+@@ -2,7 +2,12 @@ package openvpn
+ 
+ import (
+ 	"bytes"
++	"crypto"
++	"crypto/md5"
++	"crypto/rsa"
+ 	"crypto/sha256"
++	"encoding/pem"
++	"time"
+ 	"crypto/tls"
+ 	"crypto/x509"
+ 	"errors"
+@@ -44,12 +49,21 @@ func clientTLSConfig(options Config, certificate *tls.Certificate) (*tls.Config,
+ 				for _, certificate := range state.PeerCertificates[1:] {
+ 					intermediates.AddCert(certificate)
+ 				}
+-				usage := x509.ExtKeyUsageServerAuth
+-				if options.RemoteCertTLS == "client" {
++				// Like OpenVPN, check the server EKU only with remote-cert-tls.
++				usage := x509.ExtKeyUsageAny
++				switch options.RemoteCertTLS {
++				case "server":
++					usage = x509.ExtKeyUsageServerAuth
++				case "client":
+ 					usage = x509.ExtKeyUsageClientAuth
+ 				}
+ 				if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
+-					return err
++					// Old servers (SoftEther, OpenVPN 2.3) use SHA1/MD5 signed or
++					// non-CA-flagged certificates that Go's verifier refuses but
++					// OpenVPN accepts: check the signature chain directly.
++					if legacyErr := verifyLegacyChain(state.PeerCertificates, options.CA); legacyErr != nil {
++						return fmt.Errorf("%w (legacy check: %v)", err, legacyErr)
++					}
+ 				}
+ 			}
+ 			return verifyCertificateName(leaf, options.VerifyX509Name, options.VerifyX509Type)
+@@ -61,6 +75,72 @@ func clientTLSConfig(options Config, certificate *tls.Certificate) (*tls.Config,
+ 	return config, nil
+ }
+ 
++func parsePEMCertificates(data []byte) []*x509.Certificate {
++	var out []*x509.Certificate
++	for {
++		var block *pem.Block
++		block, data = pem.Decode(data)
++		if block == nil {
++			return out
++		}
++		if block.Type != "CERTIFICATE" {
++			continue
++		}
++		if certificate, err := x509.ParseCertificate(block.Bytes); err == nil {
++			out = append(out, certificate)
++		}
++	}
++}
++
++func checkLegacySignature(parent, child *x509.Certificate) error {
++	if child.SignatureAlgorithm == x509.MD5WithRSA {
++		key, ok := parent.PublicKey.(*rsa.PublicKey)
++		if !ok {
++			return errors.New("MD5 signature with non-RSA issuer key")
++		}
++		digest := md5.Sum(child.RawTBSCertificate)
++		return rsa.VerifyPKCS1v15(key, crypto.MD5, digest[:], child.Signature)
++	}
++	// CheckSignature still accepts SHA1 (unlike CheckSignatureFrom).
++	return parent.CheckSignature(child.SignatureAlgorithm, child.RawTBSCertificate, child.Signature)
++}
++
++// verifyLegacyChain walks leaf -> intermediates -> a CA from the config,
++// checking signatures and validity dates only.
++func verifyLegacyChain(chain []*x509.Certificate, caPEM []byte) error {
++	roots := parsePEMCertificates(caPEM)
++	if len(roots) == 0 {
++		return errors.New("no CA certificate")
++	}
++	now := time.Now()
++	current := chain[0]
++	for depth := 0; depth < 8; depth++ {
++		if now.Before(current.NotBefore) || now.After(current.NotAfter) {
++			return fmt.Errorf("certificate %q expired or not yet valid", current.Subject.CommonName)
++		}
++		for _, root := range roots {
++			if bytes.Equal(root.Raw, current.Raw) {
++				return nil
++			}
++			if bytes.Equal(current.RawIssuer, root.RawSubject) && checkLegacySignature(root, current) == nil {
++				return nil
++			}
++		}
++		var next *x509.Certificate
++		for _, candidate := range chain[1:] {
++			if candidate != current && bytes.Equal(current.RawIssuer, candidate.RawSubject) && checkLegacySignature(candidate, current) == nil {
++				next = candidate
++				break
++			}
++		}
++		if next == nil {
++			return errors.New("certificate not signed by the configured CA")
++		}
++		current = next
++	}
++	return errors.New("certificate chain too long")
++}
++
+ func verifyCertificateName(certificate *x509.Certificate, expected, matchType string) error {
+ 	if expected == "" {
+ 		return nil
 diff --git a/protocols/openvpn/types.go b/protocols/openvpn/types.go
 index d635a34..f6399db 100644
 --- a/protocols/openvpn/types.go

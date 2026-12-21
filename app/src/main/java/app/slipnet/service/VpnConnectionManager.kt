@@ -192,22 +192,43 @@ class VpnConnectionManager @Inject constructor(
     }
 
     fun onVpnError(error: String) {
+        android.util.Log.w("VpnConnectionManager", "VPN error (raw): $error")
         scope.launch {
             _connectionState.value = ConnectionState.Error(friendlyError(error))
         }
     }
 
+    /**
+     * A short hint for a raw Java/Go error, followed by the raw text itself, so
+     * the real cause (e.g. "openvpn: TLS handshake: ... connection reset by peer")
+     * is never hidden behind a generic message.
+     */
     private fun friendlyError(raw: String): String {
+        val hint = friendlyHint(raw)
+        if (hint == raw) return raw
+        val detail = raw.trim().let { if (it.length > 220) it.take(220) + "…" else it }
+        return "$hint\n$detail"
+    }
+
+    private fun friendlyHint(raw: String): String {
         // Map raw Java/Go exception messages to user-friendly text
         val lower = raw.lowercase()
         return when {
+            // OpenVPN / L2TP core errors are already specific; keep them as they are
+            // apart from a hint for the two common network failures.
+            (lower.startsWith("openvpn:") || lower.startsWith("l2tp:")) &&
+                (lower.contains("tls handshake") || lower.contains("control packet acknowledgment timeout")) ->
+                "OpenVPN secure handshake failed — the server may be offline, or OpenVPN to it is blocked on this network"
+            (lower.startsWith("openvpn:") || lower.startsWith("l2tp:")) && lower.contains("i/o timeout") ->
+                "Server did not answer — it may be offline or blocked on this network"
+            lower.startsWith("openvpn:") || lower.startsWith("l2tp:") -> raw
             lower.contains("through the previous chain layer") && lower.contains("timed out") ->
                 "V2Ray server did not answer through the chain — it may be offline or block Tor exit IPs"
             lower.contains("tls check to") && lower.contains("timed out") ->
                 "V2Ray server did not answer (TLS check timed out) — it may be offline or blocked"
             // Timeouts (Java + Go)
             lower.contains("i/o timeout") || lower.contains("dial tcp") && lower.contains("timeout") ->
-                "DNS tunnel timed out — server may be unreachable or blocked"
+                "Connection timed out — server may be unreachable or blocked"
             lower.contains("context deadline exceeded") ->
                 "Connection timed out — server took too long to respond"
             lower.contains("sockettimeoutexception") || lower.contains("read timed out") || lower.contains("connect timed out") ->

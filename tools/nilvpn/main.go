@@ -2,12 +2,19 @@
 // It runs govpn (MIT, userspace, no TUN) and exposes the tunnel as a local
 // SOCKS5 proxy (CONNECT + UDP ASSOCIATE). Hostnames are resolved inside the
 // tunnel. Modes: run, probe, scan.
+
+// Old OpenVPN/SoftEther servers still use RSA key exchange, 3DES and small
+// RSA keys, which newer Go refuses by default; OpenVPN clients accept them.
+//go:debug tlsrsakex=1
+//go:debug tls3des=1
+//go:debug rsa1024min=0
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/csv"
@@ -109,6 +116,10 @@ func start(ctx context.Context, o opts, ovpn []byte) (*govpn.Session, error) {
 		cfg, err := openvpn.ParseConfig(ovpn)
 		if err != nil {
 			return nil, fmt.Errorf("ovpn parse: %w", err)
+		}
+		if cfg.TLSVersionMin == 0 && (cfg.TLSVersionMax == 0 || cfg.TLSVersionMax >= tls.VersionTLS10) {
+			// OpenVPN 2.4/2.5 and SoftEther accept TLS 1.0+ unless the config says otherwise.
+			cfg.TLSVersionMin = tls.VersionTLS10
 		}
 		if len(cfg.Cert) != 0 && len(cfg.Key) == 0 {
 			cfg.Cert = nil // a <cert> without <key> is unusable; the server must not need a client cert
