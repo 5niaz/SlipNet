@@ -383,7 +383,7 @@ class ConfigImporter @Inject constructor() {
             "27" -> parseProfileV27(fields, lineNum)
             "28" -> parseProfileV28(fields, lineNum)
             "29" -> parseProfileV29(fields, lineNum)
-            "30", "31" -> parseProfileV30(fields, lineNum)
+            "30", "31", "32" -> parseProfileV30(fields, lineNum)
             else -> {
                 // Forward compatibility: try the highest known parser for newer versions.
                 // Extra trailing fields are safely ignored (parsers only check minimum count).
@@ -2599,9 +2599,12 @@ class ConfigImporter @Inject constructor() {
         val v2rayConfig = if (fields.size > 84 && fields[84].isNotBlank()) {
             app.slipnet.tunnel.v2ray.B64.decodeToStringOrNull(fields[84]) ?: ""
         } else ""
+        val torExitCountries = if (fields.size > 85)
+            app.slipnet.tunnel.TorExitCountries.normalize(fields[85]) else ""
         return ProfileParseResult.Success(
             baseResult.profile.copy(
                 v2rayConfig = v2rayConfig,
+                torExitCountries = torExitCountries,
                 soarDiscoveryList = discoveryList,
                 soarDiscoveryCustom = discoveryCustom
             )

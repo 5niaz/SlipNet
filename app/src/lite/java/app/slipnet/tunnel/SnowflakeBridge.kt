@@ -17,7 +17,9 @@ object SnowflakeBridge {
         torSocksPort: Int,
         listenHost: String = "127.0.0.1",
         bridgeLines: String = "",
-        upstreamSocksAddr: InetSocketAddress? = null
+        upstreamSocksAddr: InetSocketAddress? = null,
+        /** Exit countries ("de,nl"), empty = auto: torrc ExitNodes + StrictNodes 1. */
+        exitCountries: String = ""
     ): Result<Unit> {
         return Result.failure(UnsupportedOperationException("Tor/Snowflake is not available in SlipNet Lite"))
     }

@@ -86,7 +86,9 @@ object SnowflakeBridge {
         torSocksPort: Int,
         listenHost: String = "127.0.0.1",
         bridgeLines: String = "",
-        upstreamSocksAddr: InetSocketAddress? = null
+        upstreamSocksAddr: InetSocketAddress? = null,
+        /** Exit countries ("de,nl"), empty = auto: torrc ExitNodes + StrictNodes 1. */
+        exitCountries: String = ""
     ): Result<Unit> {
         val isDirect = bridgeLines.trim() == "DIRECT"
         val isAmp = bridgeLines.trim() == "SNOWFLAKE_AMP"
@@ -117,6 +119,7 @@ object SnowflakeBridge {
         }
         if (isDirect) Log.i(TAG, "  Direct connection (no bridges)")
         Log.i(TAG, "  Tor SOCKS5: $listenHost:$torSocksPort")
+        Log.i(TAG, "  Exit countries: ${TorExitCountries.normalize(exitCountries).ifEmpty { "auto" }}")
         if (upstreamSocksAddr != null) {
             Log.i(TAG, "  Upstream SOCKS5: $upstreamSocksAddr")
             if (useSnowflakePt) {
@@ -223,6 +226,12 @@ object SnowflakeBridge {
             }
 
             extractGeoIpFiles(context, torDataDir)
+            if (TorExitCountries.parse(exitCountries).isNotEmpty() && !File(torDataDir, "geoip").exists()) {
+                stopClient()
+                return Result.failure(RuntimeException(
+                    "Exit country needs Tor's GeoIP data, which this build lacks. Set Exit country to Auto."
+                ))
+            }
             val torrcPath = writeTorrc(
                 context = context,
                 torDataDir = torDataDir,
@@ -231,7 +240,8 @@ object SnowflakeBridge {
                 snowflakePort = snowflakePort,
                 bridgeLines = bridgeLines,
                 lyrebirdMethods = lyrebirdMethods,
-                upstreamSocksAddr = upstreamSocksAddr
+                upstreamSocksAddr = upstreamSocksAddr,
+                exitCountries = exitCountries
             )
 
             // Start Tor process
@@ -565,7 +575,8 @@ object SnowflakeBridge {
         snowflakePort: Int,
         bridgeLines: String = "",
         lyrebirdMethods: Map<String, String> = emptyMap(),
-        upstreamSocksAddr: InetSocketAddress? = null
+        upstreamSocksAddr: InetSocketAddress? = null,
+        exitCountries: String = ""
     ): String {
         val torrcFile = File(torDataDir, "torrc")
         val isDirect = bridgeLines.trim() == "DIRECT"
@@ -648,6 +659,8 @@ object SnowflakeBridge {
             if (upstreamSocksAddr != null && !willEmitClientTransportPlugin) {
                 appendLine("Socks5Proxy ${upstreamSocksAddr.hostString}:${upstreamSocksAddr.port}")
             }
+            // Exit country (profile setting): only exits in these countries, never others
+            TorExitCountries.torrcLines(exitCountries).forEach { appendLine(it) }
         }.trim()
 
         // Transport-specific lines

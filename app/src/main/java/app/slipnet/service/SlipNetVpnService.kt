@@ -404,7 +404,7 @@ class SlipNetVpnService : VpnService() {
                 stopSelf()
                 return@launch
             }
-            applyIpv6Policy()
+            applyIpv6Policy(profile.tunnelType)
             if (profile.boundDeviceId.isNotEmpty() && profile.boundDeviceId != connectionManager.getDeviceId()) {
                 connectionManager.onVpnError("This profile is bound to a different device")
                 stopSelf()
@@ -674,7 +674,7 @@ class SlipNetVpnService : VpnService() {
                 stopSelf()
                 return@launch
             }
-            applyIpv6Policy()
+            applyIpv6Policy(profiles.last().tunnelType)
 
             // Validate the chain
             val validationError = app.slipnet.domain.model.ChainValidation.validate(profiles)
@@ -1350,7 +1350,7 @@ class SlipNetVpnService : VpnService() {
                 // without the local proxy auth: enforce it on the final layer only.
                 vpnRepository.startSnowflakeProxy(
                     profile, ptPort, torPort, layerPort, upstream,
-                    bridgeHostOverride = layerHost, enforceLocalAuth = isLast
+                    bridgeHostOverride = layerHost, enforceLocalAuth = isLast, appFacing = isLast
                 )
             }
             TunnelType.DOH -> {
@@ -3300,25 +3300,32 @@ class SlipNetVpnService : VpnService() {
      * exit stream works (up to ~60 s) so the VPN doesn't come up with no data,
      * and log the reason when it doesn't.
      */
-    private suspend fun verifyTorStreams(host: String, torSocksPort: Int) = withContext(Dispatchers.IO) {
-        val h = if (host == "0.0.0.0" || host.isBlank()) "127.0.0.1" else host
+    private suspend fun verifyTorStreams(torSocksPort: Int, bridgePort: Int): String? = withContext(Dispatchers.IO) {
+        // Tor's SocksPort is always on 127.0.0.1; the bridge (what tun2socks uses)
+        // is reachable on 127.0.0.1 whether it listens there or on 0.0.0.0.
+        val auth = localProxyAuth()
         val deadline = System.currentTimeMillis() + 60_000
         var attempt = 0
+        var lastError = "no attempt"
         while (System.currentTimeMillis() < deadline) {
             attempt++
             try {
-                val ms = app.slipnet.tunnel.finder.ProxyDelay.httpViaSocks(
-                    h, torSocksPort, null, "cp.cloudflare.com", "/generate_204", 25_000
-                )
+                val ms = app.slipnet.tunnel.TorStreamCheck.http("127.0.0.1", torSocksPort, null)
                 Log.i(TAG, "Tor stream check OK in $ms ms (attempt $attempt)")
-                return@withContext true
+                // Same path as the apps: bridge port, hostname CONNECT + FWD_UDP DNS
+                val bms = app.slipnet.tunnel.TorStreamCheck.http("127.0.0.1", bridgePort, auth)
+                val n = app.slipnet.tunnel.TorStreamCheck.dns("127.0.0.1", bridgePort, auth)
+                Log.i(TAG, "Tor bridge check OK: HTTP $bms ms, DNS $n A record(s)")
+                return@withContext null
             } catch (e: Exception) {
-                Log.w(TAG, "Tor stream check failed (attempt $attempt): ${e.message}")
+                lastError = e.message ?: e.javaClass.simpleName
+                Log.w(TAG, "Tor stream check failed (attempt $attempt): $lastError")
                 delay(2000)
             }
         }
-        Log.e(TAG, "Tor bootstrapped but no exit stream works; bridges may be throttled")
-        false
+        Log.e(TAG, "Tor bootstrapped but no exit stream works: $lastError")
+        "Tor connected (bootstrap 100%) but no data passes through it ($lastError). " +
+            "The bridges may be throttled or the exits unreachable — try other bridges or another exit country."
     }
 
     private suspend fun connectSnowflake(profile: app.slipnet.domain.model.ServerProfile, dnsServer: String) {
@@ -3356,6 +3363,14 @@ class SlipNetVpnService : VpnService() {
                 return
             }
 
+            verifyTorStreams(torSocksPort, proxyPort)?.let { err ->
+                connectionManager.onVpnError(err)
+                stopCurrentProxy()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+
             vpnRepository.setProxyConnected(profile)
             Log.i(TAG, "Proxy-only mode: Snowflake proxy stack ready on $proxyHost:$proxyPort")
             finishConnection()
@@ -3382,11 +3397,20 @@ class SlipNetVpnService : VpnService() {
             return
         }
         Log.i(TAG, "Tor bootstrapped successfully")
-        verifyTorStreams(proxyHost, torSocksPort)
 
         // Step 3: Verify bridge is listening
         if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
             handleProxyStartupFailure(proxyPort)
+            return
+        }
+
+        // Step 3b: data must actually pass (Tor stream + bridge CONNECT + DNS), else
+        // fail loudly instead of showing Connected with no data.
+        verifyTorStreams(torSocksPort, proxyPort)?.let { err ->
+            connectionManager.onVpnError(err)
+            stopCurrentProxy()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
             return
         }
 
@@ -3771,7 +3795,9 @@ class SlipNetVpnService : VpnService() {
 
             // Wait for Tor to bootstrap with transport-specific timeout
             if (waitForTorReady(maxWaitMs = transport.timeoutMs)) {
-                if (waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
+                if (waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100) &&
+                    verifyTorStreams(torSocksPort, proxyPort) == null
+                ) {
                     Log.i(TAG, "Smart Connect: ${transport.label} succeeded!")
                     success = true
                     break
@@ -5630,10 +5656,16 @@ class SlipNetVpnService : VpnService() {
         if (DomainRouter.isIpAddress(resolved)) resolved else DEFAULT_DNS
     }
 
-    /** Publish Settings → IPv6 to the tunnel layer (hev, DNS answers, SOCKS bridges). */
-    private suspend fun applyIpv6Policy() {
+    /**
+     * Publish Settings → IPv6 to the tunnel layer (hev, DNS answers, SOCKS bridges).
+     * [facingType] = the layer the apps talk to (single profile / last chain layer).
+     * Tor there is always IPv4-only: most exits have no IPv6, and AAAA answers or
+     * IPv6 streams through Tor left apps with no data in "Through tunnel"/"Prefer
+     * IPv6" mode, so IPv6 is refused at once (ICMPv6 + empty AAAA) for Tor.
+     */
+    private suspend fun applyIpv6Policy(facingType: TunnelType = currentTunnelType) {
         val mode = try { preferencesDataStore.ipv6Mode.first() } catch (_: Exception) { Ipv6Mode.BLOCK }
-        Ipv6Policy.allowIpv6 = mode != Ipv6Mode.BLOCK
+        Ipv6Policy.allowIpv6 = Ipv6Policy.allowFor(mode != Ipv6Mode.BLOCK, facingType == TunnelType.SNOWFLAKE)
     }
 
     private suspend fun establishVpnInterface(dnsServer: String): ParcelFileDescriptor? {

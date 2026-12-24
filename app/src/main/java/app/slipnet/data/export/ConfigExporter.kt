@@ -32,7 +32,7 @@ class ConfigExporter @Inject constructor() {
         const val ENCRYPTED_SCHEME = "slipnet-enc://"
         /** Scheme for password-encrypted multi-profile bundles (see [exportAllProfilesEncrypted]). */
         const val BUNDLE_ENCRYPTED_SCHEME = "slipnet-bundle-enc://"
-        const val VERSION = "31"
+        const val VERSION = "32"
         const val MODE_SLIPSTREAM = "ss"
         const val MODE_SLIPSTREAM_SSH = "slipstream_ssh"
         const val MODE_DNSTT = "dnstt"
@@ -293,7 +293,9 @@ class ConfigExporter @Inject constructor() {
             sanitize(profile.soarDiscoveryCustom),
             // v31: V2Ray/Xray node JSON, base64 (position 84)
             if (profile.v2rayConfig.isBlank()) "" else
-                app.slipnet.tunnel.v2ray.B64.encode(profile.v2rayConfig.toByteArray(Charsets.UTF_8))
+                app.slipnet.tunnel.v2ray.B64.encode(profile.v2rayConfig.toByteArray(Charsets.UTF_8)),
+            // v32: Tor exit countries ("de,nl", empty = auto) (position 85)
+            app.slipnet.tunnel.TorExitCountries.normalize(profile.torExitCountries)
         ).joinToString(FIELD_DELIMITER)
     }
 

@@ -17,6 +17,13 @@ object Ipv6Policy {
     @Volatile
     var allowIpv6: Boolean = false
 
+    /**
+     * IPv6 allowed for a connection: the user's setting, except when Tor faces
+     * the apps (Tor is IPv4-only in every IPv6 mode).
+     */
+    fun allowFor(settingAllowsIpv6: Boolean, torFacesApps: Boolean): Boolean =
+        settingAllowsIpv6 && !torFacesApps
+
     /** True when [payload] is an AAAA query that must be answered locally with NODATA. */
     fun blockAaaa(payload: ByteArray): Boolean = !allowIpv6 && DnsUtils.isAAAAQuery(payload)
 

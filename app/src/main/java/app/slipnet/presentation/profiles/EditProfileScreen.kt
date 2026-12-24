@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -2369,6 +2370,12 @@ fun EditProfileScreen(
                         )
                     }
 
+                    // Exit country (torrc ExitNodes + StrictNodes 1)
+                    TorExitCountryPicker(
+                        selected = uiState.torExitCountries,
+                        onChange = { viewModel.updateTorExitCountries(it) }
+                    )
+
                     // Find more bridges section
                     Text(
                         text = "Find more bridges",
@@ -3690,3 +3697,79 @@ private fun SoarSettings(
         }
     }
 }
+
+/**
+ * Tor exit country: Auto, or one or more countries (Tor then uses only exits
+ * there: ExitNodes {cc},... + StrictNodes 1). Also applies when Tor is a chain layer.
+ */
+@Composable
+private fun TorExitCountryPicker(selected: String, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val codes = app.slipnet.tunnel.TorExitCountries.parse(selected)
+    Text(
+        text = "Exit country",
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 16.dp)
+    )
+    Surface(
+        onClick = { open = true },
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(vertical = 12.dp, horizontal = 8.dp)) {
+            Text(
+                text = app.slipnet.tunnel.TorExitCountries.label(selected),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = if (codes.isEmpty()) "Tor picks any exit" else "Only exits in these countries (fewer exits: may be slower)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    if (open) {
+        var picked by remember { mutableStateOf(codes.toSet()) }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Exit country") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { picked = emptySet() }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = picked.isEmpty(), onClick = { picked = emptySet() })
+                            Text("Auto (any country)")
+                        }
+                        HorizontalDivider()
+                    }
+                    items(app.slipnet.tunnel.TorExitCountries.CODES) { cc ->
+                        val on = cc in picked
+                        val toggle = { picked = if (on) picked - cc else picked + cc }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { toggle() }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.Checkbox(checked = on, onCheckedChange = { toggle() })
+                            Text("${app.slipnet.tunnel.TorExitCountries.flag(cc)}  ${app.slipnet.tunnel.TorExitCountries.name(cc)}")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // keep the list order (most exits first), not tap order
+                    val all = app.slipnet.tunnel.TorExitCountries.CODES
+                    onChange((all.filter { it in picked } + picked.filter { it !in all }).joinToString(","))
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+        )
+    }
+}
+

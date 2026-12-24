@@ -131,6 +131,8 @@ data class EditProfileUiState(
     // Custom Tor bridge lines (Snowflake profiles only, one per line)
     val torBridgeLines: String = "",
     val torBridgeLinesError: String? = null,
+    // Tor exit countries ("de,nl"), empty = Auto
+    val torExitCountries: String = "",
     // Bridge request state
     val isRequestingBridges: Boolean = false,
     val isAskingTor: Boolean = false,
@@ -416,6 +418,7 @@ class EditProfileViewModel @Inject constructor(
                     sshKeyPassphrase = profile.sshKeyPassphrase,
                     torBridgeType = detectBridgeType(profile.torBridgeLines),
                     torBridgeLines = profile.torBridgeLines,
+                    torExitCountries = profile.torExitCountries,
                     dnsttAuthoritative = profile.dnsttAuthoritative,
                     noizdnsStealth = profile.noizdnsStealth,
                     dnsAutoTune = profile.dnsAutoTune,
@@ -985,6 +988,11 @@ class EditProfileViewModel @Inject constructor(
 
     fun updateRrSpreadCount(count: Int) {
         _uiState.value = _uiState.value.copy(rrSpreadCount = count.coerceIn(1, 5))
+    }
+
+    /** Tor exit countries: comma-separated codes, empty = Auto. */
+    fun updateTorExitCountries(codes: String) {
+        _uiState.value = _uiState.value.copy(torExitCountries = app.slipnet.tunnel.TorExitCountries.normalize(codes))
     }
 
     fun updateTorBridgeLines(lines: String) {
@@ -1776,6 +1784,7 @@ class EditProfileViewModel @Inject constructor(
                     sshPrivateKey = if (state.useSsh && state.sshAuthType == SshAuthType.KEY) state.sshPrivateKey else "",
                     sshKeyPassphrase = if (state.useSsh && state.sshAuthType == SshAuthType.KEY) state.sshKeyPassphrase else "",
                     torBridgeLines = if (state.isSnowflake) state.torBridgeLines.trim() else "",
+                    torExitCountries = if (state.isSnowflake) app.slipnet.tunnel.TorExitCountries.normalize(state.torExitCountries) else "",
                     dnsttAuthoritative = if (state.isDnsttOrNoizBased) state.dnsttAuthoritative else false,
                     noizdnsStealth = if (state.isNoizdnsBased) state.noizdnsStealth else false,
                     dnsAutoTune = if (state.isDnsttOrNoizOrVaydnsBased) state.dnsAutoTune else false,

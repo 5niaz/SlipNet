@@ -139,6 +139,17 @@ jobs:
           cp /tmp/x-arm64-v8a/geoip.dat /tmp/x-arm64-v8a/geosite.dat app/src/main/assets/xray/
           ls -la app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray
 
+      - name: Fetch Tor GeoIP (Tor exit country)
+        run: |
+          # Tor maps relays to countries with this file (ExitNodes {cc}); tor-android
+          # ships no GeoIP. IPv4 only (exits are selected by IPv4 address).
+          mkdir -p app/src/full/assets
+          curl -fsSL --retry 3 -o app/src/full/assets/geoip \
+            https://gitlab.torproject.org/tpo/core/tor/-/raw/tor-0.4.9.5/src/config/geoip \
+            || curl -fsSL --retry 3 -o app/src/full/assets/geoip \
+            https://gitlab.torproject.org/tpo/core/tor/-/raw/main/src/config/geoip
+          head -c 200 app/src/full/assets/geoip | grep -q "IPFire\|geoip" && ls -la app/src/full/assets/geoip
+
       - name: Fetch MASQUE core (usque)
         run: |
           U=https://github.com/Diniboy1123/usque/releases/download/v4.2.1

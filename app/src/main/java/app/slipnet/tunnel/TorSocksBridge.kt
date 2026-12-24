@@ -45,6 +45,7 @@ object TorSocksBridge {
 
     private var torHost: String = "127.0.0.1"
     private var torSocksPort: Int = 0
+    @Volatile private var appFacing: Boolean = true
     private var localAuthUsername: String? = null
     private var localAuthPassword: String? = null
     private var serverSocket: ServerSocket? = null
@@ -63,7 +64,9 @@ object TorSocksBridge {
         listenPort: Int,
         listenHost: String = "127.0.0.1",
         localAuthUsername: String? = null,
-        localAuthPassword: String? = null
+        localAuthPassword: String? = null,
+        /** Apps/tun2socks talk to this bridge (single profile / last chain layer): apply the IPv6 block. */
+        appFacing: Boolean = true
     ): Result<Unit> {
         Log.i(TAG, "========================================")
         Log.i(TAG, "Starting Tor SOCKS5 bridge")
@@ -77,6 +80,7 @@ object TorSocksBridge {
         this.torSocksPort = torSocksPort
         this.localAuthUsername = localAuthUsername
         this.localAuthPassword = localAuthPassword
+        this.appFacing = appFacing
 
         return try {
             val ss = bindServerSocket(listenHost, listenPort)
@@ -241,6 +245,15 @@ object TorSocksBridge {
                     if (cmd == 0x05) {
                         socket.soTimeout = 0
                         handleFwdUdp(input, output)
+                        return@Thread
+                    }
+
+                    // IPv6 blocked (always for Tor facing the apps): refuse IPv6 at once
+                    // so the app falls back to IPv4 instead of waiting on an exit
+                    // that has no IPv6 (rep 0x05 = connection refused).
+                    if (addrType == 0x04 && appFacing && Ipv6Policy.rejectIpv6Connect()) {
+                        output.write(byteArrayOf(0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+                        output.flush()
                         return@Thread
                     }
 
@@ -517,7 +530,10 @@ object TorSocksBridge {
                 try {
                     // Check cache first
                     val cached = getCachedDns(payloadCopy)
-                    val response = if (cached != null) {
+                    val response = if (Ipv6Policy.blockAaaa(payloadCopy)) {
+                        // IPv4-only: empty AAAA answer so apps never try IPv6 through Tor
+                        DnsUtils.buildAAAANoDataResponse(payloadCopy)
+                    } else if (cached != null) {
                         logd("DNS: cache hit")
                         cached
                     } else {

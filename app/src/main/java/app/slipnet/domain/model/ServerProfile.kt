@@ -177,7 +177,10 @@ data class ServerProfile(
     val soarTcpMode: String = "auto",
     // V2Ray/Xray node (JSON of app.slipnet.tunnel.v2ray.V2rayNode) for the
     // VLESS/V2Ray tunnel type. Empty = legacy VLESS fields above.
-    val v2rayConfig: String = ""
+    val v2rayConfig: String = "",
+    // Tor: exit countries as comma-separated ISO 3166 codes ("de,nl"); empty = auto.
+    // Becomes torrc "ExitNodes {de},{nl}" + "StrictNodes 1" (see TorExitCountries).
+    val torExitCountries: String = ""
 ) {
     val isExpired: Boolean get() = expirationDate > 0 && System.currentTimeMillis() > expirationDate
 }

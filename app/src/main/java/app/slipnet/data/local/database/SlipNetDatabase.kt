@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProfileEntity::class, ChainEntity::class],
-    version = 45,
+    version = 46,
     exportSchema = true
 )
 abstract class SlipNetDatabase : RoomDatabase() {
@@ -647,6 +647,12 @@ abstract class SlipNetDatabase : RoomDatabase() {
         val MIGRATION_44_45 = object : Migration(44, 45) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN v2ray_config TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_45_46 = object : Migration(45, 46) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN tor_exit_countries TEXT NOT NULL DEFAULT ''")
             }
         }
 

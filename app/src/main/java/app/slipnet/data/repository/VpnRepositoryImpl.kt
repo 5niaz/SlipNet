@@ -929,7 +929,9 @@ class VpnRepositoryImpl @Inject constructor(
         /** Listen host of the TorSocksBridge (chain intermediate layers: 127.0.0.1). */
         bridgeHostOverride: String? = null,
         /** Enforce the local proxy auth on the TorSocksBridge (only where apps/tun2socks connect). */
-        enforceLocalAuth: Boolean = true
+        enforceLocalAuth: Boolean = true,
+        /** Apps/tun2socks connect to this TorSocksBridge (single / last chain layer): IPv6 block applies. */
+        appFacing: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         connectedProfile = profile
         val proxyHost = bridgeHostOverride ?: preferencesDataStore.proxyListenAddress.first()
@@ -944,7 +946,8 @@ class VpnRepositoryImpl @Inject constructor(
             torSocksPort = torSocksPort,
             listenHost = "127.0.0.1",
             bridgeLines = profile.torBridgeLines,
-            upstreamSocksAddr = upstreamSocksAddr
+            upstreamSocksAddr = upstreamSocksAddr,
+            exitCountries = profile.torExitCountries
         )
 
         if (sfResult.isFailure) {
@@ -964,7 +967,8 @@ class VpnRepositoryImpl @Inject constructor(
             listenPort = bridgePort,
             listenHost = proxyHost,
             localAuthUsername = localAuthUser,
-            localAuthPassword = localAuthPass
+            localAuthPassword = localAuthPass,
+            appFacing = appFacing
         )
 
         if (bridgeResult.isFailure) {

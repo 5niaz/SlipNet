@@ -288,5 +288,9 @@ data class ProfileEntity(
 
     // V2Ray/Xray node JSON (VLESS / V2Ray tunnel type)
     @ColumnInfo(name = "v2ray_config", defaultValue = "")
-    val v2rayConfig: String = ""
+    val v2rayConfig: String = "",
+
+    // Tor exit countries: comma-separated ISO codes ("de,nl"), empty = auto
+    @ColumnInfo(name = "tor_exit_countries", defaultValue = "")
+    val torExitCountries: String = ""
 )

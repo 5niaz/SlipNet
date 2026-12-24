@@ -576,9 +576,15 @@ private fun PsiphonSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit)
     var status by remember { mutableStateOf<String?>(null) }
     Hint("Psiphon (psiphon-tunnel-core, GPL-3.0) run by the Aether engine. The first connect can take up to a minute while it finds a server. Not affiliated with Psiphon Inc.")
     Dropdown("Exit country", o.region, cfg.PSIPHON_REGIONS.keys.toList(), { cfg.regionLabel(it) }) { v ->
-        set { region = v }
+        // One update: upd() copies the node of this composition, so a second upd()
+        // in the same click (the auto remark) used to overwrite the region with
+        // the old one — the name said "Psiphon DE" but the region stayed "best".
+        val n = cfg.options(latest).copy().apply { region = v }
         val auto = latest.remark.isBlank() || latest.remark == "Psiphon" || Regex("^Psiphon [A-Z]{2}$").matches(latest.remark)
-        if (auto) upd { remark = "Psiphon" + (if (v.isNotBlank()) " $v" else "") }
+        upd {
+            customJson = cfg.withOptions(this, n).customJson
+            if (auto) remark = "Psiphon" + (if (v.isNotBlank()) " $v" else "")
+        }
     }
     Dropdown("Connection shape", o.psiphonMode, cfg.PSIPHON_MODES, {
         when (it) { "cdn" -> "CDN only (fronted meek, for heavy blocking)"; "direct" -> "Direct (no fronting)"; else -> "Auto (default)" }
@@ -929,9 +935,14 @@ private fun GoVpnSection(node: V2rayNode, upd: (V2rayNode.() -> Unit) -> Unit) {
             val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
             if (!gc.isOvpn(text)) fileMsg = "This file is not an OpenVPN client config"
             else {
-                set { ovpn = text }
+                // One update (a second upd() in the same handler would drop the first)
+                val w = gc.withOptions(latest, gc.options(latest).copy().apply { ovpn = text })
                 val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
-                if (!name.isNullOrBlank() && (latest.remark.isBlank() || latest.remark == "OpenVPN")) upd { remark = name }
+                val rename = !name.isNullOrBlank() && (latest.remark.isBlank() || latest.remark == "OpenVPN")
+                upd {
+                    customJson = w.customJson; address = w.address; port = w.port
+                    if (rename) remark = name!!
+                }
                 fileMsg = "Loaded ${text.lines().size} lines"
             }
         } catch (e: Exception) { fileMsg = "Could not read the file: ${e.message}" }

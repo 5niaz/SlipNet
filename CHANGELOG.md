@@ -5,6 +5,17 @@ APKs: see [Releases](https://github.com/5niaz/SlipNet/releases). Older releases 
 
 ---
 
+## v2.5.6-bridge-scanner-37 — Tor IPv6 fix, Tor exit country, Psiphon country fix
+
+**فارسی**
+- رفع «Tor وصل می‌شود ولی دیتا رد نمی‌شود» وقتی IPv6 روی Through tunnel یا Prefer IPv6 بود: Tor (پروفایل یا لایه آخر زنجیره) حالا همیشه فقط IPv4 است و IPv6 فوراً رد می‌شود.
+- بعد از اتصال Tor یک تست واقعی (سایت + DNS) انجام می‌شود؛ اگر دیتا رد نشود خطای واضح می‌دهد به‌جای Connected.
+- انتخاب کشور خروجی برای Tor (Auto یا چند کشور) با ExitNodes/StrictNodes؛ فایل GeoIP تور به بیلد full اضافه شد (~۲.۸ مگابایت).
+- رفع انتخاب کشور سایفون (تغییر نام خودکار پروفایل منطقه را پاک می‌کرد). همین مشکل برای وارد کردن فایل ‎.ovpn‎ هم رفع شد.
+
+**English**
+- TorSocksBridge/Ipv6Policy: IPv4-only for Tor, empty AAAA, refuse IPv6 CONNECT. TorStreamCheck post-bootstrap. TorExitCountries + profile field (DB 46, export v32). V2rayNodeEditor single update. Not device-tested.
+
 ## v2.5.6-bridge-scanner-36 — OpenVPN fixes
 
 **فارسی**
